@@ -38,7 +38,7 @@ from . import backup, jobs, repository, sealing
 from .backup import BackupIssue
 from .health import worker_online
 from .runtime import ProvisionError, directory, docker_snapshot, first_port, ports, work_once
-from .store import Store, attempts, now, orgs, projects, schema, sets, users
+from .store import Store, attempts, catalog_changes, now, orgs, projects, schema, sets, users
 from .store import jobs as job_rows
 
 MODE = "recovery-mode"
@@ -70,8 +70,14 @@ def import_rows(engine, source):
     tables = {table.name: table for table in schema.sorted_tables}
     with engine.begin() as con, open(source, encoding="utf8") as lines:
         for table in schema.sorted_tables:
+            # A new catalog notes the one-time changes it was made with. The
+            # restored catalog's own notes replace them, so a catalog from
+            # before a change still has it made when Velte next opens it.
+            if table is catalog_changes:
+                continue
             if con.execute(select(table).limit(1)).first() is not None:
                 raise RecoveryIssue("The catalog to restore into already holds data. Use an empty one.")
+        con.execute(catalog_changes.delete())
         for line in lines:
             part = json.loads(line)
             table = tables.get(part["table"])

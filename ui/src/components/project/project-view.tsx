@@ -413,6 +413,7 @@ export function ProjectView() {
           name={project.name}
           ready={project.state === "ready"}
           canChange={canAct}
+          owner={owner}
           page={page}
         />
       </>

@@ -643,6 +643,9 @@ def do_branch(store, job, worker, reporter, drive):
     parent = project_of(store, job)
     if parent is None:
         raise BackupIssue("project_gone", "Production was deleted before the branch was made.")
+    with store.db.connect() as con:
+        if not store.access(con, member, parent["ref"]):
+            raise BackupIssue("denied", "The member who asked for this branch no longer has access to production.")
     work = store.root / "work" / ("job-%d-%d" % (job["id"], job["attempt"]))
     try:
         report = branches.make(

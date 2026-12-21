@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import secrets
+import time
 from pathlib import Path
 from sqlalchemy import (
     BigInteger,
@@ -16,7 +17,6 @@ from sqlalchemy import (
     event,
     func,
     inspect,
-    or_,
     select,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -106,11 +106,21 @@ projects = Table(
     Column("branch_copy", String(8)),
     UniqueConstraint("org", "request_key"),
 )
+# Who may work on a project besides the workspace's owners. This is the only
+# source of that access: whoever creates a project is given a grant for it,
+# so taking the grant away takes the access away.
 grants = Table(
     "project_grants",
     schema,
     Column("project", ForeignKey("projects.id"), primary_key=True),
     Column("member", ForeignKey("members.id"), primary_key=True),
+)
+# Changes made once to a catalog's rows, by name, so they are never made again.
+catalog_changes = Table(
+    "catalog_changes",
+    schema,
+    Column("name", String(60), primary_key=True),
+    Column("done", Float, nullable=False),
 )
 events = Table(
     "project_events",
@@ -324,6 +334,7 @@ class Store:
                             "ALTER TABLE %s ADD COLUMN %s %s" % (table, name, kind)
                         )
                     fresh.append(name)
+        self.once("creators-granted", self.grant_creators)
         if "seen_event" in fresh:
             # A catalog from before notifications: what happened more than a
             # day ago is not news to the members it already has.
@@ -333,6 +344,26 @@ class Store:
             with self.db.begin() as con:
                 old = con.scalar(select(func.max(events.c.id)).where(events.c.time < day))
                 con.execute(users.update().values(seen_event=old or 0))
+
+    def once(self, name, change):
+        """Make a change to the catalog's rows the first time it is opened
+        with this version, never again: a later owner's decision stands."""
+        with self.db.begin() as con:
+            if con.scalar(select(catalog_changes.c.name).where(catalog_changes.c.name == name)):
+                return
+            change(con)
+            con.execute(catalog_changes.insert().values(name=name, done=time.time()))
+
+    @staticmethod
+    def grant_creators(con):
+        """Access used to come from having created a project as well as from
+        grants. Give every creator the grant, so they keep what they had and
+        removing their access now removes it."""
+        made = con.execute(select(projects.c.id, projects.c.creator)).all()
+        have = set(con.execute(select(grants.c.project, grants.c.member)).all())
+        for project, member in made:
+            if (project, member) not in have:
+                con.execute(grants.insert().values(project=project, member=member))
 
     def insert_once(self, table, values, unique):
         command = pg_insert if self.db.dialect.name == "postgresql" else sqlite_insert
@@ -371,9 +402,7 @@ class Store:
         if member["role"] == "owner":
             return boundary
         assigned = select(grants.c.project).where(grants.c.member == member["id"])
-        return boundary & or_(
-            projects.c.creator == member["id"], projects.c.id.in_(assigned)
-        )
+        return boundary & projects.c.id.in_(assigned)
 
     def create(self, member, name, key, *, parent=None, branch=None, copy=None):
         with self.db.begin() as con:
@@ -403,6 +432,13 @@ class Store:
                     )
                 )
                 project = con.execute(lookup).mappings().one()
+                if project["ref"] == ref:
+                    # Its creator may work on it, until an owner says otherwise.
+                    con.execute(
+                        self.insert_once(
+                            grants, dict(project=project["id"], member=member["id"]), ["project", "member"]
+                        )
+                    )
                 if parent is not None and project["ref"] == ref:
                     # Whoever may work on production may work on its branches.
                     for (member_id,) in con.execute(

@@ -977,7 +977,34 @@ def restart(path, project):
     )
 
 
-def apply(root, project, wanted):
+# Settings that decide where people's sign-in links, codes and tokens are
+# sent. Only a workspace owner changes them: a developer could otherwise have
+# every user's password-reset link delivered to their own server.
+OWNERS_ONLY = frozenset(
+    {"hooks", "mail", "mailHost", "mailPort", "mailUser", "mailPassword",
+     "mailFrom", "mailName", "siteUrl", "redirectUrls"}
+)
+
+
+def owners_only(config, kept, wanted, planned_now):
+    """Refuse a change a developer asked for that touches OWNERS_ONLY. The
+    page sends what is on the form, so a value sent unchanged is fine: the
+    change is planned again without those keys, and must come out the same."""
+    rest = {key: value for key, value in wanted.items() if key not in OWNERS_ONLY}
+    if len(rest) == len(wanted):
+        return
+    try:
+        same = planned(config, kept, rest)[:2] == planned_now[:2]
+    except SigninIssue:
+        same = False
+    if not same:
+        raise SigninIssue(
+            "The mail server, auth hooks, site URL and redirect URLs decide where "
+            "people's sign-in links go, so only a workspace owner changes them."
+        )
+
+
+def apply(root, project, wanted, *, owner=True):
     """Change the settings and start the sign-in service again with them.
 
     Returns what the page is given afterwards and the names of what changed.
@@ -992,6 +1019,8 @@ def apply(root, project, wanted):
     try:
         config, kept = project_settings(path), own(path)
         env, mine, labels = planned(config, kept, wanted)
+        if not owner:
+            owners_only(config, kept, wanted, (env, mine))
         callback = bare(config.get("API_EXTERNAL_URL", "")).rstrip("/") + "/callback"
         for key in PROVIDERS:
             if mine.get(external(key, "ENABLED")):

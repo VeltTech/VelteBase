@@ -167,7 +167,8 @@ class Console(Base):
         made = self.branch_project("staging")
         with self.store.db.connect() as con:
             given = set(con.execute(select(grants.c.member).where(grants.c.project == made["id"])).scalars())
-        self.assertEqual(given, {self.member("dev")["id"], self.member("view")["id"]})
+        # And whoever made the branch, like any project they make.
+        self.assertEqual(given, {self.member("dev")["id"], self.member("view")["id"], made["creator"]})
         dev = self.login("dev")
         self.assertEqual(self.send(dev, "GET", "", ref=made["ref"]).status_code, 200)
         self.assertEqual(self.send(self.login("foreign"), "GET", "/branches", ref=made["ref"]).status_code, 404)

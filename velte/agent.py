@@ -352,6 +352,9 @@ WRITABLE = re.compile(
 )
 SECRET_NAME = re.compile("KEY|SECRET|PASSWORD|TOKEN|JWT")
 TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+# A secret API key in the form Velte (or Supabase) makes them, whether or not
+# this project still knows it: one removed after it was logged is hidden too.
+OPAQUE_SECRET = re.compile(r"\b(?:velte|sb)_secret_[A-Za-z0-9_-]{8,}")
 # How the gateway ends a line: the request's ID, then who its sign-in token
 # named. See WHO in runtime.py.
 ASKED = re.compile(r' ([0-9a-f]{32}|-) (-|[a-z]+=\S+(?: [a-z]+=\S+){0,3})$')
@@ -535,22 +538,40 @@ class Project:
         return table(self.sql(LIST_TABLES, values={"schemas": ",".join(schemas)}))
 
     def secrets(self):
-        """This project's own secret values, as its settings file holds them now."""
+        """This project's own secret values: its settings file, and every
+        secret API key kept beside it (added ones and earlier ones a roll left
+        working), ended or not."""
+        path = directory(self.store.root, self.project)
         try:
             # Whatever the settings file holds, complete or not.
-            known = settings(directory(self.store.root, self.project))
+            known = settings(path)
         except (OSError, ValueError):
             known = {}
-        return [
+        found = [
             value
             for name, value in known.items()
             if value and len(value) >= 12 and SECRET_NAME.search(name)
         ]
+        from .apikeys import KeyIssue, kept
+
+        try:
+            found += [
+                key["key"]
+                for key in kept(path)
+                if isinstance(key, dict)
+                and key.get("kind") == "secret"
+                and isinstance(key.get("key"), str)
+                and len(key["key"]) >= 12
+            ]
+        except KeyIssue:
+            pass  # The pattern in hide() still catches them.
+        return found
 
     def hide(self, text, secrets=None):
         """Take this project's own secrets out of text before it is shown."""
         for value in self.secrets() if secrets is None else secrets:
             text = text.replace(value, "[hidden]")
+        text = OPAQUE_SECRET.sub("[hidden]", text)
         return TOKEN.sub("[hidden token]", text)
 
     def services(self):

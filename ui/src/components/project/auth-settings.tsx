@@ -1068,17 +1068,33 @@ function Providers({
 
 /** A project's sign-in settings, one page at a time. Saving starts the
     project's sign-in service again with them, so it asks first. */
+/** Settings that decide where people's sign-in links and codes are sent.
+ *  The server takes them from workspace owners only. */
+const OWNERS_ONLY = new Set([
+  "mail",
+  "mailHost",
+  "mailPort",
+  "mailUser",
+  "mailPassword",
+  "mailFrom",
+  "mailName",
+  "siteUrl",
+  "redirectUrls",
+]);
+
 export function AuthSettings({
   projectRef,
   name,
   ready,
   canChange,
+  owner,
   page,
 }: {
   projectRef: string;
   name: string;
   ready: boolean;
   canChange: boolean;
+  owner: boolean;
   page: string;
 }) {
   const notify = useToast();
@@ -1338,7 +1354,7 @@ export function AuthSettings({
                     form={form}
                     set={set}
                     told={told}
-                    locked={locked}
+                    locked={locked || (!owner && OWNERS_ONLY.has(field.key))}
                     blocked={
                       field.key === "confirmEmail" && form.mail !== true ? (
                         <>
@@ -1372,7 +1388,7 @@ export function AuthSettings({
             saved={told.values.hooks}
             drafts={hooks}
             setDrafts={setHooks}
-            locked={locked}
+            locked={locked || !owner}
           />
         )}
         {current === "oauth" && (
@@ -1393,6 +1409,21 @@ export function AuthSettings({
             writing={told.values.auditLogs === true}
           />
         )}
+        {canChange &&
+          !owner &&
+          (current === "emails" ||
+            current === "urls" ||
+            current === "hooks") && (
+            <p className="text-[0.8125rem] text-muted-foreground">
+              {current === "emails"
+                ? "The mail server"
+                : current === "urls"
+                  ? "The site URL and redirect URLs"
+                  : "Auth hooks"}{" "}
+              decide where people&apos;s sign-in links and codes are sent, so
+              only workspace owners change them.
+            </p>
+          )}
         {problem && (
           <p role="alert" className="text-sm text-destructive">
             {problem}

@@ -28,7 +28,7 @@ from werkzeug.wrappers import Response
 from tests.test_file_copy import Double
 from velte import backup, filecopy, jobs, recovery, recoveryweb, repository, restore, schedule, sealing
 from velte.backup import BackupIssue
-from velte.store import Store, attempts, audit, checks, grants, policies, previews, projects, sets, users
+from velte.store import Store, attempts, audit, checks, grants, orgs, policies, previews, projects, sets, users
 from velte.store import jobs as job_rows
 from velte.web import app_for
 
@@ -1492,16 +1492,27 @@ class Console(Base):
         self.assertEqual(self.job(job["id"])["state"], "succeeded")
         self.assertTrue(sealing.identities_here(self.root))
 
+    def one_workspace(self):
+        """Recovery keys are changed in the console only while the
+        installation has one workspace: take away the other one."""
+        with self.store.db.begin() as con:
+            gone = con.execute(select(users).where(users.c.email == "foreign@example.test")).mappings().one()
+            con.execute(users.delete().where(users.c.id == gone["id"]))
+            con.execute(orgs.delete().where(orgs.c.id == gone["org"]))
+
     def keys(self, client, path, body=None, method="POST"):
         return client.open("/api/recovery/keys" + path, method=method, json=body or {}, headers={"X-CSRF-Token": client.token})
 
     def test_new_keys_come_into_use_only_when_the_saved_kit_is_handed_back(self):
         first = self.backed_up()
+        self.one_workspace()
         owner, second = self.login("owner"), self.login("second")
         before = sealing.custody(self.root)
         files = lambda: {p.name: p.read_text() for p in (self.root / sealing.FOLDER).iterdir()}  # noqa: E731
         held = files()
-        made = self.keys(owner, "/draft")
+        # The key kept on this computer never leaves it in a kit: the earlier
+        # kit is handed over to be carried.
+        made = self.keys(owner, "/draft", {"previousKit": self.kit})
         self.assertEqual(made.status_code, 200, made.get_data(as_text=True))
         draft = made.json
         self.assertEqual((draft["replaces"], draft["notCarried"]), (before["key"], []))
@@ -1543,6 +1554,7 @@ class Console(Base):
     def test_a_first_key_is_made_the_same_way_and_a_kit_never_confirmed_is_never_used(self):
         for path in (self.root / sealing.FOLDER).iterdir():
             path.unlink()
+        self.one_workspace()
         owner = self.login("owner")
         self.assertEqual(self.keys(owner, "", method="GET").json["ready"], False)
         draft = self.keys(owner, "/draft").json
@@ -1561,6 +1573,7 @@ class Console(Base):
 
     def test_an_earlier_kit_given_when_replacing_keys_is_carried_in_the_new_kit(self):
         sealing.forget_identity(self.root)
+        self.one_workspace()
         owner = self.login("owner")
         before = sealing.custody(self.root)["key"]
         without = self.keys(owner, "/draft").json

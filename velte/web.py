@@ -927,6 +927,9 @@ def app_for(store, *, second_required=False, public_address=None):
             abort(400, "Enter a project name between 1 and 70 characters.")
         if not re.fullmatch(r"[a-zA-Z0-9_-]{12,64}", key):
             abort(400, "Supply an Idempotency-Key of 12 to 64 characters.")
+        if re.match(r"(?:restore|branch)-", key, re.I):
+            # The keys restore and branch jobs reserve their new project by.
+            abort(400, "Idempotency-Keys starting restore- or branch- are kept for Velte's own jobs.")
         try:
             made = store.create(g.member, name.strip(), key)
         except ValueError as exc:
@@ -1349,7 +1352,9 @@ def app_for(store, *, second_required=False, public_address=None):
         if p["state"] != "ready":
             abort(409, "Sign-in settings can be changed while the project is Ready.")
         try:
-            answer, changed = signin.apply(store.root, p, body().get("values"))
+            answer, changed = signin.apply(
+                store.root, p, body().get("values"), owner=g.member["role"] == "owner"
+            )
         except signin.SigninIssue as exc:
             abort(400, str(exc))
         except ProvisionError as exc:

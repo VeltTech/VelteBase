@@ -276,11 +276,11 @@ def register(app, store):
                 abort(404)
             top = here
             if here["parent_ref"]:
-                top = con.execute(
-                    select(projects).where(projects.c.ref == here["parent_ref"], projects.c.org == here["org"])
-                ).mappings().first()
+                # Production only as this member may see it.
+                top = store.access(con, g.member, here["parent_ref"])
                 if top is None:
-                    # Production was deleted: the branch stands alone.
+                    # Production was deleted, or this member may no longer
+                    # work on it: the branch stands alone.
                     return here, [], here
             rows = con.execute(
                 select(projects).where(projects.c.parent_ref == top["ref"], store.visible(g.member))
@@ -328,7 +328,11 @@ def register(app, store):
         if g.member["role"] == "viewer":
             abort(403, "Viewers cannot create branches.")
         if top["parent_ref"]:
-            abort(400, "This branch's production project no longer exists, so no branch can be made from it.")
+            abort(
+                400,
+                "This branch's production project no longer exists, or you no longer "
+                "have access to it, so no branch can be made from it.",
+            )
         if top["state"] != "ready":
             abort(409, "Production must be running to make a branch of it. Start it first.")
         data = request.get_json(silent=True)

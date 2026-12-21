@@ -20,12 +20,12 @@ import threading
 import uuid
 
 from flask import Response, abort, g, jsonify, request
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from . import backup, jobs, repository, restore, schedule, sealing
 from .backup import BackupIssue
 from .health import worker_online
-from .store import attempts, checks, now, previews
+from .store import attempts, checks, now, orgs, previews
 from .store import jobs as job_rows
 from .store import sets
 
@@ -61,6 +61,21 @@ def register(app, store):
         order = ("viewer", "developer", "owner")
         if order.index(g.member["role"]) < order.index(role):
             abort(403, message)
+
+    def installation_owner():
+        """Recovery keys belong to the whole installation: every workspace's
+        sets and the catalog copy are sealed for them. In the console, only an
+        owner of an installation with one workspace may change them; with more,
+        they are changed on this computer with manage.py."""
+        at_least("owner", "Only a workspace owner can make recovery keys.")
+        with store.db.connect() as con:
+            workspaces = con.scalar(select(func.count()).select_from(orgs))
+        if workspaces != 1:
+            abort(
+                403,
+                "Recovery keys belong to every workspace on this computer, so they "
+                "are changed there: python manage.py recovery rotate-keys",
+            )
 
     def request_id():
         given = request.headers.get("X-Request-Id", "")
@@ -467,7 +482,7 @@ def register(app, store):
 
     @app.post("/api/recovery/keys/draft")
     def keys_draft():
-        at_least("owner", "Only a workspace owner can make recovery keys.")
+        installation_owner()
         rid = request_id()
         data = request.get_json(silent=True)
         earlier_kit = data.get("previousKit") if isinstance(data, dict) else None
@@ -496,7 +511,7 @@ def register(app, store):
 
     @app.post("/api/recovery/keys/confirm")
     def keys_confirm():
-        at_least("owner", "Only a workspace owner can make recovery keys.")
+        installation_owner()
         rid = request_id()
         data = request.get_json(silent=True)
         token = data.get("token") if isinstance(data, dict) else None

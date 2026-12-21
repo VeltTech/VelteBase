@@ -289,7 +289,10 @@ def draft(root, earlier=()):
     key = Ed25519PrivateKey.generate()
     raw = key.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
     before = recipients(root)
-    held = list(dict.fromkeys([str(identity)] + identities_here(root) + list(earlier)))
+    # The new reading key and the ones the caller handed over, never a key
+    # kept or lent on this computer: the kit leaves this computer through
+    # the browser.
+    held = list(dict.fromkeys([str(identity)] + list(earlier)))
     return {
         "identity": str(identity),
         "recipient": str(identity.to_public()),
