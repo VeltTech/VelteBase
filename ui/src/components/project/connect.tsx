@@ -1130,7 +1130,7 @@ export function ConnectDetails({
                 <Step
                   number={next()}
                   title="Add the Velte skill"
-                  about="It teaches AgentX the order to work in and how to change a database safely. AgentX downloads it from Velte's GitHub repository, shows it to you and asks before saving it. While that repository is private, set GITHUB_TOKEN to a token that can read it before starting AgentX."
+                  about="It teaches AgentX the order to work in and how to change a database safely. AgentX downloads it from Velte's GitHub repository, shows it to you and asks before saving it."
                 >
                   <Sample
                     name="AgentX"
