@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash
 
-from velte.store import console_sessions, grants, orgs, projects, users
+from velte.store import agent_access, agent_requests, console_sessions, grants, orgs, projects, users
 
 ROLES = ("owner", "developer", "viewer")
 
@@ -195,4 +195,7 @@ def remove(store, owner, member_id):
         )
         con.execute(delete(grants).where(grants.c.member == member_id))
         con.execute(delete(console_sessions).where(console_sessions.c.member == member_id))
+        # Agents signed in as them, and keys they made, stop with them.
+        con.execute(delete(agent_access).where(agent_access.c.member == member_id))
+        con.execute(delete(agent_requests).where(agent_requests.c.member == member_id))
         con.execute(delete(users).where(users.c.id == member_id))

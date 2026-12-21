@@ -454,11 +454,14 @@ select pg_size_pretty(pg_database_size(current_database())) as size,
 class Project:
     """One project, as the agent's tools see it."""
 
-    def __init__(self, store, project, *, read_only=False):
+    def __init__(self, store, project, *, read_only=False, actor=None):
         self.store = store
         self.project = dict(project)
         self.ref = self.project["ref"]
         self.read_only = read_only
+        # The member an agent works for when it comes over the web, so the
+        # project's activity says who changed what.
+        self.actor = actor
 
     # Containers, database and logs -------------------------------------
 
@@ -761,7 +764,11 @@ class Project:
             self.store.log(
                 con,
                 self.project["id"],
-                "An agent changed the database (%s)" % verbs(statement),
+                (
+                    "An agent working for %s changed the database (%s)" % (self.actor, verbs(statement))
+                    if self.actor
+                    else "An agent changed the database (%s)" % verbs(statement)
+                ),
             )
         return "Done.\n\n" + (clip(found) if found.strip() else "(nothing printed)")
 

@@ -70,9 +70,16 @@ class StandIn:
         self.store.create(member, name, "stand-in")
         with self.store.db.begin() as con:
             con.execute(text("delete from project_events"))
+            # The creator's grant names the row by its id: take it away while
+            # the id changes, and give it back after.
+            con.execute(text("delete from project_grants"))
             con.execute(
                 text("update projects set id=:p, ref=:r, state='ready' where id=1"),
                 {"r": ref, "p": pid},
+            )
+            con.execute(
+                text("insert into project_grants (project, member) values (:p, :m)"),
+                {"p": pid, "m": member["id"]},
             )
             con.execute(
                 text(
@@ -519,14 +526,28 @@ try:
         add = dialog.locator('[data-sample="AgentX"] code').nth(0).inner_text()
         skill = dialog.locator('[data-sample="AgentX"] code').nth(1).inner_text()
         check(dialog.locator('[data-sample="Terminal"] code').first.inner_text() == "pip install agentx-dev", "it installs AgentX by its own name")
-        rows = dialog.locator("ul li").all_inner_texts()
+        rows = dialog.locator("ul").first.locator("li").all_inner_texts()
         check(len(rows) == 7 and sum("Only looks" in r for r in rows) == 6 and sum("Asks you first" in r for r in rows) == 1, "seven tools listed: six only look, one asks first")
         agent_code = copied("agent.py")
-        dialog.get_by_label("Looking only").check()
-        add_looking = dialog.locator('[data-sample="AgentX"] code').nth(0).inner_text()
-        check(add_looking == add + " --read-only" and len(dialog.locator("ul li").all_inner_texts()) == 6 and '"--read-only"' in copied("agent.py"), "Looking only adds --read-only and drops the change tool from the list")
-        dialog.get_by_label("Looking only").uncheck()
-        check("upabase" not in dialog.inner_text().replace(str(BASE), ""), "nothing in this part names the upstream product, apart from the folder Velte is installed in")
+        url = mirror.home + "/mcp/" + ref
+        check(add.endswith(" " + url) and str(BASE) not in dialog.inner_text(), "the AgentX command names the tools' web address, and nothing names a folder on this computer")
+        check("upabase" not in dialog.inner_text(), "nothing in this part names the upstream product")
+
+        def make_key(looking):
+            """Make a key on the Connect tab, as a person would, and read it."""
+            box = dialog.get_by_label("Looking only")
+            box.check() if looking else box.uncheck()
+            dialog.get_by_label("Key name").fill("connect check" + (" (looking)" if looking else ""))
+            dialog.get_by_role("button", name="Make key").click()
+            shown = dialog.get_by_text("Copy the key now").locator("xpath=..")
+            shown.wait_for()
+            key = shown.locator("span.font-mono").inner_text().strip()
+            dialog.get_by_role("button", name="Done").click()
+            return key
+
+        full_key, looking_key = make_key(False), make_key(True)
+        listed = dialog.get_by_text("Who can use these tools now").locator("xpath=..").inner_text()
+        check(full_key.startswith("velte_agent_") and looking_key.startswith("velte_agent_") and "Can change" in listed and "Looks only" in listed, "two keys made on the tab, one that may change and one that only looks")
 
         # What AgentX itself makes of the command and the skill.
         try:
@@ -540,16 +561,12 @@ try:
             agentx = False
             print("      (agentx_dev is not installed for this Python; what AgentX itself makes of the command and the skill was not checked)")
         if agentx:
-            def parsed(line):
-                words = _words(line[len("/mcp "):])
-                assert words[0] == "add" and words[2] == "--", words
-                return ServerConfig(words[1], "stdio", command=words[3], args=words[4:])
+            words = _words(add[len("/mcp "):])
+            config = ServerConfig(words[1], "http", url=words[2]) if words[0] == "add" and len(words) == 3 else None
+            check(config is not None and valid_name(config.name) and config.url == url, "AgentX reads the command as: server %s at %s" % (config and config.name, config and config.url))
 
-            config = parsed(add)
-            check(valid_name(config.name) and Path(config.command).is_file() and Path(config.args[0]) == BASE / "manage.py" and config.args[1:] == ["mcp", ref], "AgentX reads the command as: server %s, program python, %s" % (config.name, " ".join(["manage.py"] + config.args[1:])))
-
-            async def tools_of(cfg_):
-                client = await MCPClient.connect_stdio(cfg_.command, *cfg_.args)
+            async def tools_of(key):
+                client = await MCPClient.connect_http(url, headers={"Authorization": "Bearer " + key})
                 try:
                     wrapped = await client.list_tools()
                     raw = (await client._session.list_tools()).tools
@@ -562,12 +579,22 @@ try:
                 with ThreadPoolExecutor(1) as pool:
                     return pool.submit(asyncio.run, coroutine).result()
 
-            wrapped, kinds, status = alone(tools_of(config))
-            check(len(wrapped) == 7, "AgentX's own MCP client connects with it and gets %d tools" % len(wrapped))
+            wrapped, kinds, status = alone(tools_of(full_key))
+            check(len(wrapped) == 7, "AgentX's own MCP client connects with the key and gets %d tools" % len(wrapped))
             check(sorted(k for k, v in kinds.items() if v == "read-only") == sorted(set(kinds) - {"apply_sql"}) and kinds["apply_sql"] == "destructive", "AgentX classes six as read-only (run without asking) and apply_sql as destructive (asks first)")
             check('Project "%s"' % name in status and "11 of 11 services are healthy" in status, "a tool called through it answers about this project")
-            wrapped, kinds, _ = alone(tools_of(parsed(add_looking)))
-            check("apply_sql" not in wrapped and len(wrapped) == 6, "with --read-only AgentX gets six tools and no way to change")
+            wrapped, kinds, _ = alone(tools_of(looking_key))
+            check("apply_sql" not in wrapped and len(wrapped) == 6, "with the looking-only key AgentX gets six tools and no way to change")
+
+            for _ in range(2):
+                dialog.get_by_role("button", name="End").first.click()
+                page.wait_for_timeout(800)
+            try:
+                alone(tools_of(full_key))
+                ended = False
+            except BaseException:
+                ended = True
+            check(ended and "No agent is signed in" in dialog.inner_text(), "ending both keys on the tab stops them")
 
             link = _words(skill[len("/skills install "):])[0]
             check(link == "https://github.com/VeltTech/VelteBase/tree/main/agentx/velte-project", "the skill command points at the skill's folder in Velte's GitHub repository")
@@ -584,9 +611,7 @@ try:
             check(re.fullmatch(r"[a-z0-9-]{1,64}", skill_name) is not None and len(about) <= 300, "the skill's name and description fit AgentX's rules (%s, %d characters)" % (skill_name, len(about)))
 
         compile(agent_code, "agent.py", "exec")
-        check(re.search(r'connect_stdio\(\s*r"(.+?)",\s*r"(.+?)",\s*"mcp", "%s",' % ref, agent_code) is not None, "the Python example is valid Python and starts the same program")
-        got = re.search(r'connect_stdio\(\s*r"(.+?)",\s*r"(.+?)",', agent_code)
-        check(Path(got.group(1)).is_file() and Path(got.group(2)) == BASE / "manage.py", "its paths are written so Python reads the backslashes correctly")
+        check(re.search(r'connect_http\(\s*"%s",\s*headers=\{"Authorization": "Bearer " \+ os\.environ\["VELTE_AGENT_KEY"\]\}' % re.escape(url), agent_code) is not None, "the Python example is valid Python and connects to the same address with the key from VELTE_AGENT_KEY")
 
         print("From the database tools")
         page.keyboard.press("Escape")

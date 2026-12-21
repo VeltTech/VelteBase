@@ -134,6 +134,60 @@ events = Table(
     Column("kind", String(12)),
 )
 
+# ---- Agents over the web --------------------------------------------------
+# A program that signs agents in on someone's behalf, such as AgentX. It
+# registers itself and may only send its person back to this computer's own
+# addresses (localhost), so a sign-in cannot be sent anywhere else.
+agent_clients = Table(
+    "agent_clients",
+    schema,
+    Column("id", String(40), primary_key=True),
+    Column("name", String(80), nullable=False),
+    # The addresses it may send its person back to, as JSON.
+    Column("redirects", Text, nullable=False),
+    Column("created", Float, nullable=False),
+)
+# A sign-in waiting for its person to say yes, then the one-time code that
+# yes gave. Only hashes of the request and of the code are kept.
+agent_requests = Table(
+    "agent_requests",
+    schema,
+    Column("id", String(64), primary_key=True),
+    Column("client", String(40), nullable=False),
+    Column("redirect", String(300), nullable=False),
+    Column("state", String(500)),
+    Column("challenge", String(128), nullable=False),
+    Column("project_ref", String(24), nullable=False),
+    Column("created", Float, nullable=False),
+    Column("member", ForeignKey("members.id")),
+    Column("read_only", Integer),
+    Column("code", String(64), unique=True),
+    Column("code_until", Float),
+    Column("used", Float),
+)
+# What lets an agent use one project's tools for one member: a sign-in made
+# through an agent ("signin", with a refresh token) or a key made on the
+# Connect tab ("key"). Only hashes of the tokens are kept. It works while the
+# member may still open the project, and stops for good once ended.
+agent_access = Table(
+    "agent_access",
+    schema,
+    Column("id", Integer, primary_key=True),
+    Column("member", ForeignKey("members.id"), nullable=False, index=True),
+    Column("project", ForeignKey("projects.id"), nullable=False, index=True),
+    Column("kind", String(8), nullable=False),
+    Column("client", String(40)),
+    Column("label", String(80), nullable=False),
+    Column("read_only", Integer, nullable=False),
+    Column("token", String(64), nullable=False, unique=True),
+    Column("until", Float),
+    Column("refresh", String(64), unique=True),
+    Column("refresh_until", Float),
+    Column("created", Float, nullable=False),
+    Column("used", Float),
+    Column("ended", Float),
+)
+
 # ---- Backups and recovery -------------------------------------------------
 # These name a project by its reference and not by its row: a recovery set
 # outlives the project it was made from, which is the point of it. None of
@@ -485,6 +539,8 @@ class Store:
             con.execute(policies.delete().where(policies.c.project_ref == ref))
             con.execute(events.delete().where(events.c.project == project))
             con.execute(grants.delete().where(grants.c.project == project))
+            con.execute(agent_access.delete().where(agent_access.c.project == project))
+            con.execute(agent_requests.delete().where(agent_requests.c.project_ref == ref))
             con.execute(projects.delete().where(projects.c.id == project))
 
     def access(self, con, member, ref):

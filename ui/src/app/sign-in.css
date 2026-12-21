@@ -622,3 +622,69 @@
     animation: none;
   }
 }
+
+/* An agent asking for a project's tools: one choice of two, then yes or no. */
+.sign-choices {
+  display: grid;
+  margin-top: 1.5rem;
+  border-radius: 0.875rem;
+  background: var(--sign-fill);
+  box-shadow: inset 0 0 0 1px var(--sign-line);
+  text-align: left;
+}
+
+.sign-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.75rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: 0.875rem;
+  cursor: pointer;
+  transition: box-shadow 150ms ease-out;
+}
+
+.sign-choice + .sign-choice {
+  box-shadow: inset 0 1px 0 var(--sign-line);
+}
+
+.sign-choice:has(:checked) {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+
+.sign-choice > input {
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-top: 0.125rem;
+  accent-color: var(--primary);
+}
+
+.sign-choice > span {
+  display: grid;
+  gap: 0.125rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
+.sign-choice strong {
+  color: var(--foreground);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.sign-choices:disabled .sign-choice {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.sign-done {
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: 0 auto 0.75rem;
+  color: var(--ok);
+}
+
+.sign-link-a {
+  display: inline-flex;
+  align-items: center;
+}

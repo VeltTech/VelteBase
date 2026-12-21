@@ -4,7 +4,6 @@ import json
 import os
 import re
 import secrets
-import sys
 from collections import deque
 from threading import Lock
 import time
@@ -34,7 +33,7 @@ from .health import host_status, report
 from .importing import Busy, Imports
 from . import pooling
 from . import apikeys, authdata, branches, notices, recoveryweb, schedule, signin
-from . import members
+from . import agentweb, members
 from . import relink
 from .migration import ImportIssue
 
@@ -382,7 +381,15 @@ def app_for(store, *, second_required=False, public_address=None):
             if request.method in ("GET", "HEAD"):
                 return redirect(public_address.origin + request.full_path.rstrip("?"), 308)
             abort(403, "Use the console's https address.")
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
+        # Agents call the tools and get their tokens directly, not from the
+        # console's pages; those routes make their own checks.
+        machine = request.path.startswith("/mcp/") or request.path in (
+            "/oauth/token",
+            "/oauth/register",
+        )
+        if request.path.startswith("/mcp/"):
+            request.max_content_length = agentweb.BODY_LIMIT
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not machine:
             origin = request.headers.get("Origin")
             if not request.is_json or (
                 origin and origin != request.host_url.rstrip("/")
@@ -468,8 +475,10 @@ def app_for(store, *, second_required=False, public_address=None):
     @app.errorhandler(401)
     @app.errorhandler(403)
     @app.errorhandler(404)
+    @app.errorhandler(405)
     @app.errorhandler(409)
     @app.errorhandler(413)
+    @app.errorhandler(415)
     @app.errorhandler(503)
     @app.errorhandler(429)
     def error(exc):
@@ -1001,8 +1010,8 @@ def app_for(store, *, second_required=False, public_address=None):
     @app.get("/api/projects/<ref>/connect")
     def connect(ref):
         """What the Connect screen needs beyond the addresses and keys: the
-        project's own tables, so its examples name a real one, and how an
-        agent starts this project's tool server."""
+        project's own tables, so its examples name a real one, and where an
+        agent reaches this project's tools over the web."""
         with store.db.connect() as con:
             p = store.access(con, g.member, ref)
             if not p:
@@ -1030,8 +1039,9 @@ def app_for(store, *, second_required=False, public_address=None):
             agent={
                 # The name the agent files this project's tools under.
                 "name": word if word.startswith("velte") else ("velte-" + word).strip("-"),
-                "python": sys.executable,
-                "script": str(BASE / "manage.py"),
+                # On this console's own address, so it works from wherever
+                # the console is reached, and names nothing on its disk.
+                "url": request.host_url.rstrip("/") + "/mcp/" + p["ref"],
                 "skill": skill_source(),
             },
             # The file names of Velte's client packages, under /sdk/.
@@ -1646,4 +1656,5 @@ def app_for(store, *, second_required=False, public_address=None):
 
     recoveryweb.register(app, store)
     branches.register(app, store)
+    agentweb.install(app, store)
     return app

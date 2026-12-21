@@ -15,6 +15,7 @@ import {
 import { ActionButton, CodeBlock, CopyButton, Notice } from "@/components/bits";
 import { useProject } from "@/components/project/project-data";
 import { Secret } from "@/components/project/secret";
+import { AgentAccess } from "@/components/project/agent-access";
 import { useSession } from "@/components/session";
 import { useToast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
@@ -83,7 +84,9 @@ interface ConnectExtra {
   tables:
     | { name: string; rowSecurity: boolean; policies: number; open: boolean }[]
     | null;
-  agent: { name: string; python: string; script: string; skill: string };
+  /** Where an agent reaches this project's tools, on this console. Older
+      consoles gave a command to start them on this computer instead. */
+  agent: { name: string; url?: string; skill: string };
   /** The file names of Velte's client packages, served by the console. */
   clients?: { js?: string; python?: string };
 }
@@ -479,10 +482,9 @@ export function ConnectDetails({
   const [chosen, setChosen] = useState("");
   const [pool, setPool] = useState<Pool>(initialPool);
   const [client, setClient] = useState<Client>("address");
-  const [looking, setLooking] = useState(false);
 
-  // The project's tables and the agent's start command. Older consoles do
-  // not answer this, and the screen then works without them.
+  // The project's tables and the agent's address. Older consoles do not
+  // answer this, and the screen then works without them.
   useEffect(() => {
     let live = true;
     api<ConnectExtra>(`projects/${ref}/connect`)
@@ -621,11 +623,6 @@ export function ConnectDetails({
   const database = databaseExample(client, pool, address(port, real));
   const databaseShown = databaseExample(client, pool, address(port, shown));
   const agent = extra?.agent;
-  const launch = agent
-    ? [word(agent.python), word(agent.script), "mcp", ref]
-        .concat(looking ? ["--read-only"] : [])
-        .join(" ")
-    : "";
 
   let step = 0;
   const next = () => ++step;
@@ -1087,13 +1084,13 @@ export function ConnectDetails({
         ) : null}
 
         {tab === "agent" ? (
-          agent ? (
+          agent?.url ? (
             <>
               <p className="mb-4 max-w-[68ch] text-[0.8125rem] text-muted-foreground">
                 AgentX is an AI assistant for your terminal. Give it this
                 project&apos;s tools and it can check the project for errors,
-                read the logs and explain what it finds, working on this
-                computer only.
+                read the logs and explain what it finds. It signs in to Velte
+                as you, from any computer that can reach this console.
               </p>
               <ol>
                 <Step
@@ -1110,22 +1107,13 @@ export function ConnectDetails({
                 <Step
                   number={next()}
                   title="Give it this project's tools"
-                  about="Type this in AgentX. It starts a small program from your Velte folder whenever AgentX runs. Nothing is opened to the network."
+                  about="Type this in AgentX and say yes when it asks to sign in. Velte opens in your browser: sign in, then choose whether it may only look or may also change the database."
                 >
                   <Sample
                     name="AgentX"
-                    code={`/mcp add ${agent.name} -- ${launch}`}
+                    code={`/mcp add ${agent.name} ${agent.url}`}
                     what="AgentX command"
                   />
-                  <label className="flex items-center gap-2 text-[0.8125rem]">
-                    <input
-                      type="checkbox"
-                      checked={looking}
-                      onChange={(event) => setLooking(event.target.checked)}
-                      className="size-4 accent-primary"
-                    />
-                    Looking only: leave out the tool that changes the database
-                  </label>
                 </Step>
                 <Step
                   number={next()}
@@ -1152,9 +1140,7 @@ export function ConnectDetails({
               </ol>
               <h4 className="mt-1 text-sm font-medium">What AgentX can do</h4>
               <ul className="mt-2 divide-y rounded-lg border">
-                {AGENT_TOOLS.filter(
-                  ([, , changes]) => !looking || !changes,
-                ).map(([name, about, changes]) => (
+                {AGENT_TOOLS.map(([name, about, changes]) => (
                   <li
                     key={name}
                     className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2"
@@ -1180,27 +1166,31 @@ export function ConnectDetails({
               </ul>
               <p className="mt-2 text-[0.8125rem] text-muted-foreground">
                 The looking tools use a database account that cannot change
-                anything. Each change made with apply_sql is noted in this
-                project&apos;s activity.
+                anything. apply_sql is offered only when you allow changes,
+                and each change it makes is noted in this project&apos;s
+                activity with your name.
               </p>
               <h4 className="mt-6 text-sm font-medium">In your own agent</h4>
               <p className="mt-0.5 mb-2.5 text-[0.8125rem] text-muted-foreground">
-                The same tools from Python, with the AgentX framework.
+                The same tools from Python, with the AgentX framework (pip
+                install agentx-dev). Your script signs in with a key.
               </p>
+              <AgentAccess projectRef={ref} owner={member.role === "owner"} />
+              <div className="mt-3" />
               <Sample
                 name="agent.py"
                 what="agent code"
                 code={[
                   "import asyncio",
+                  "import os",
                   "",
                   "from agentx_dev import AgentType, AsyncAgentRunner, Claude, MCPClient",
                   "",
                   "",
                   "async def main():",
-                  "    velte = await MCPClient.connect_stdio(",
-                  `        r${quoted(agent.python).replace(/\\\\/g, "\\")},`,
-                  `        r${quoted(agent.script).replace(/\\\\/g, "\\")},`,
-                  `        "mcp", ${quoted(ref)},${looking ? ' "--read-only",' : ""}`,
+                  "    velte = await MCPClient.connect_http(",
+                  `        ${quoted(agent.url)},`,
+                  '        headers={"Authorization": "Bearer " + os.environ["VELTE_AGENT_KEY"]},',
                   "    )",
                   "    try:",
                   "        runner = AsyncAgentRunner(",

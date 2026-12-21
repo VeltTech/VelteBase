@@ -13,6 +13,7 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from velte import agent
+from velte.runtime import BASE
 from velte.store import Store, events, projects
 from velte.web import app_for
 
@@ -340,7 +341,7 @@ class Server(unittest.TestCase):
         self.assertEqual(len({c["id"] for c in agent.CHECKS}), len(agent.CHECKS))
         self.assertTrue(all(c["level"] in ("fix", "look", "low") for c in agent.CHECKS))
 
-    def test_the_connect_screen_is_told_the_tables_and_the_start_command(self):
+    def test_the_connect_screen_is_told_the_tables_and_the_tools_address(self):
         app = app_for(self.store)
         client = app.test_client()
         ref = self.project["ref"]
@@ -354,13 +355,16 @@ class Server(unittest.TestCase):
         ])
         told = answer.json["agent"]
         self.assertEqual(told["name"], "velte-shop-front")
-        self.assertTrue(Path(told["script"]).is_file())
+        # The tools are on this console's own address, and nothing names a
+        # path on the computer Velte runs on.
+        self.assertEqual(told["url"], "http://localhost/mcp/" + ref)
+        self.assertNotIn("script", told)
+        self.assertNotIn("python", told)
         # The skill comes from Velte's repository, the same folder as here.
         self.assertEqual(
             told["skill"], "https://github.com/VeltTech/VelteBase/tree/main/agentx/velte-project"
         )
-        self.assertTrue((Path(told["script"]).parent / "agentx/velte-project/SKILL.md").is_file())
-        self.assertTrue(Path(told["python"]).is_file())
+        self.assertTrue((BASE / "agentx/velte-project/SKILL.md").is_file())
         self.assertNotIn("key-AAAA", answer.get_data(as_text=True))
         # Where the console serves Velte's own client packages.
         self.assertRegex(answer.json["clients"]["js"], r"^velte-client-[\d.]+\.tgz$")

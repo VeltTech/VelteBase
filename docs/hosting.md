@@ -81,6 +81,31 @@ the `X-Forwarded-*` headers, so `VELTE_PROXY_HOPS=1` is right. With nginx, set
 Do not publish the project gateway ports (24000 and up) on the internet. Do
 not open port 7340 in the firewall: only the proxy should talk to it.
 
+## Agents on the domain
+
+Each project's agent tools are served by the console itself, at
+`https://console.example.com/mcp/REF`. The proxy above passes them on with
+everything else; if a proxy only forwards some paths, it must also forward
+`/mcp/`, `/oauth/` and `/.well-known/`.
+
+- An agent signs in the way MCP clients do (OAuth 2.1 with PKCE and dynamic
+  registration). Its person signs in to the console in the browser and
+  chooses "Only look" or "Look and change". Velte sends the answer back only
+  to an address on the person's own computer (`http://localhost` or
+  `http://127.0.0.1`), so a sign-in link sent by someone else cannot hand a
+  code to them.
+- A token works for one member and one project. Each request checks it
+  against the catalog: it stops as soon as it is ended on the Connect tab, the
+  member loses the project, becomes a viewer or is removed, or the project is
+  deleted. Access tokens last a day and are renewed with a refresh token that
+  lasts 30 days and changes at each renewal.
+- Scripts use a key made on the Connect tab. It is shown once and kept only
+  as a hash.
+- The tools refuse requests from web pages (any `Origin` other than the
+  console's), so a page someone visits cannot drive them.
+- Registration, token requests and tool calls are limited per source and per
+  token.
+
 ## Projects on the domain
 
 ### Setting
@@ -177,4 +202,3 @@ gateway port from its Settings page.
 - New projects still confirm sign-up emails automatically, because Velte's
   start-up check signs up test accounts. Turn email confirmation on (and set a
   mail server) on each public project's Authentication page.
-- Developer-role fixes from the security audit (f-01, f-03, f-04, f-12, f-13).
