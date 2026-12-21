@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Velte · Project demo</title>
+    <link rel="stylesheet" href="/assets/style.css" />
+    <script defer src="/sdk/supabase.js"></script>
+    <script defer src="/assets/demo.js"></script>
+  </head>
+  <body>
+    <header class="bar">
+      <span class="brand">Velte</span><span class="product">Project demo</span>
+    </header>
+    <main class="demo">
+      <a href="/">← Project console</a>
+      <h1 id="name">Project demo</h1>
+      <p id="message" role="status"></p>
+      <section id="auth" class="panel">
+        <h2>Application account</h2>
+        <form>
+          <label>Email<input name="email" type="email" required /></label
+          ><label
+            >Password<input
+              name="password"
+              type="password"
+              minlength="12"
+              required
+          /></label>
+          <div class="actions">
+            <button value="signin">Sign in</button
+            ><button class="soft" value="signup">Create account</button>
+          </div>
+        </form>
+      </section>
+      <section id="work" hidden>
+        <div class="panel">
+          <h2>My jobs</h2>
+          <form id="add">
+            <label
+              >Job title<input name="title" maxlength="150" required /></label
+            ><button>Add job</button>
+          </form>
+          <ul id="jobs"></ul>
+        </div>
+        <div class="panel">
+          <h2>Private files</h2>
+          <form id="upload">
+            <label>Attachment<input type="file" name="file" required /></label
+            ><button>Upload</button>
+          </form>
+          <ul id="files"></ul>
+        </div>
+        <div class="panel">
+          <h2>Function</h2>
+          <div class="actions">
+            <button id="invoke">Run pilot-status</button
+            ><button class="soft" id="leave">Sign out of project</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

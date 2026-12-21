@@ -1,0 +1,7 @@
+{
+  "name": "velte-project-pilot",
+  "private": true,
+  "version": "0.1.0",
+  "engines": { "node": ">=22" },
+  "dependencies": { "@supabase/supabase-js": "2.91.0" }
+}

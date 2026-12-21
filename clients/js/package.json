@@ -1,0 +1,35 @@
+{
+  "name": "velte-client",
+  "version": "1.0.0",
+  "description": "The client library for applications that use a Velte project: data, sign-in, files, functions and live changes.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@supabase/supabase-js": "2.91.0",
+    "dts-bundle-generator": "^10.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,315 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* The console follows the operating system's light or dark setting. */
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+/* The typeface the project tools use, kept in this folder so no page loads
+   anything from another site. */
+@font-face {
+  font-family: "Inter";
+  src: url("./fonts/InterVariable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-link: var(--link);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  /* One color per project state, used the same way on every screen. */
+  --color-ok: var(--ok);
+  --color-busy: var(--busy);
+  --color-bad: var(--bad);
+  --color-hold: var(--hold);
+  --color-idle: var(--idle);
+
+  --font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, Consolas, monospace;
+  --font-heading: "Inter", "Segoe UI", system-ui, sans-serif;
+
+  /* Shape rule: controls 6px, surfaces 8 to 10px, status pills fully round. */
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.75);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  --animate-sweep: sweep 1.6s var(--ease-out) infinite;
+  /* The activity indicator turns one spoke at a time, eight to a turn. */
+  --animate-activity: activity 0.8s steps(8, end) infinite;
+  --animate-rise: rise 0.28s var(--ease-out) both;
+  /* A health dot that is not ready yet: it lights and fades in its turn. */
+  --animate-dot-wait: dot-wait 1.4s ease-in-out infinite backwards;
+
+  @keyframes sweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(350%);
+    }
+  }
+  @keyframes activity {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+  @keyframes activity-breathe {
+    50% {
+      opacity: 0.35;
+    }
+  }
+  @keyframes dot-wait {
+    0%,
+    60%,
+    100% {
+      opacity: 0.25;
+      scale: 0.7;
+    }
+    30% {
+      opacity: 1;
+      scale: 1;
+    }
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+}
+
+:root {
+  /* Cool neutral surfaces and a green action colour in each theme. */
+  color-scheme: light;
+  --radius: 0.55rem;
+  --background: #f4f7f8;
+  --foreground: #11242b;
+  --card: #ffffff;
+  --card-foreground: #11242b;
+  --popover: #ffffff;
+  --popover-foreground: #11242b;
+  --primary: #0a7d55;
+  --primary-foreground: #ffffff;
+  --secondary: #f0f0f0;
+  --secondary-foreground: #11242b;
+  --muted: #eef3f4;
+  --muted-foreground: #53666e;
+  --accent: #ededed;
+  --accent-foreground: #11242b;
+  --destructive: #c2371f;
+  --border: #dbe4e7;
+  --input: #cfcfcf;
+  --ring: #24b47e;
+  --link: #0a7d55;
+  --brand: #24b47e;
+  --brand-foreground: #0b1f16;
+  --ok: #0a7d55;
+  --busy: #1d5fbf;
+  --bad: #c2371f;
+  --hold: #8f5f06;
+  --idle: #6b6b6b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --background: #0c141b;
+    --foreground: #ededed;
+    --card: #121e27;
+    --card-foreground: #ededed;
+    --popover: #17262e;
+    --popover-foreground: #ededed;
+    --primary: #087851;
+    --primary-foreground: #fafafa;
+    --secondary: #20333c;
+    --secondary-foreground: #ededed;
+    --muted: #192932;
+    --muted-foreground: #a3b6c3;
+    --accent: #20333c;
+    --accent-foreground: #ededed;
+    --destructive: #f2776a;
+    --border: #263944;
+    --input: #3c535c;
+    --ring: #3ecf8e;
+    --link: #3ecf8e;
+    --brand: #3ecf8e;
+    --brand-foreground: #0b1f16;
+    --ok: #3ecf8e;
+    --busy: #6aa7f8;
+    --bad: #f2776a;
+    --hold: #f0b84a;
+    --idle: #8f8f8f;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans;
+    scroll-padding-top: 5.5rem;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-size: 1rem;
+    line-height: 1.6;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  p,
+  li,
+  dd {
+    text-wrap: pretty;
+  }
+  a,
+  button,
+  summary,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+  button:not(:disabled),
+  summary,
+  [role="option"] {
+    cursor: pointer;
+  }
+  code,
+  kbd,
+  pre {
+    @apply font-mono;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--ring) 35%, transparent);
+  }
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
+}
+
+/* Each dot of a health row starts a little after the one before it, so a
+   row that is not ready reads as a wave from the first dot to the last. */
+[data-dots] > :nth-child(2) {
+  --dot-delay: 90ms;
+}
+[data-dots] > :nth-child(3) {
+  --dot-delay: 180ms;
+}
+[data-dots] > :nth-child(4) {
+  --dot-delay: 270ms;
+}
+[data-dots] > :nth-child(5) {
+  --dot-delay: 360ms;
+}
+[data-dots] > :nth-child(6) {
+  --dot-delay: 450ms;
+}
+[data-dots] > :nth-child(7) {
+  --dot-delay: 540ms;
+}
+[data-dots] > :nth-child(8) {
+  --dot-delay: 630ms;
+}
+[data-dots] > :nth-child(9) {
+  --dot-delay: 720ms;
+}
+[data-dots] > :nth-child(10) {
+  --dot-delay: 810ms;
+}
+[data-dots] > :nth-child(11) {
+  --dot-delay: 900ms;
+}
+[data-dots] > :nth-child(12) {
+  --dot-delay: 990ms;
+}
+[data-dots] > :nth-child(13) {
+  --dot-delay: 1080ms;
+}
+[data-dots] > :nth-child(14) {
+  --dot-delay: 1170ms;
+}
+[data-dots] > :nth-child(15) {
+  --dot-delay: 1260ms;
+}
+[data-dots] > :nth-child(16) {
+  --dot-delay: 1350ms;
+}
+
+/* Reduced motion keeps colour and opacity changes, drops movement and loops. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* Work in progress still has to look in progress: the indicator stops
+     turning and breathes instead. */
+  .activity,
+  .animate-dot-wait {
+    animation-name: activity-breathe !important;
+    animation-duration: 1.4s !important;
+    animation-timing-function: ease-in-out !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+
+/* The bar that holds unsaved changes arrives as a surface, not a cut. */
+.save-bar {
+  transition:
+    opacity 220ms cubic-bezier(0.23, 1, 0.32, 1),
+    transform 220ms cubic-bezier(0.23, 1, 0.32, 1);
+  @starting-style {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .save-bar {
+    transition: opacity 150ms ease;
+    @starting-style {
+      transform: none;
+    }
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .save-bar {
+    background: var(--background);
+    backdrop-filter: none;
+  }
+}

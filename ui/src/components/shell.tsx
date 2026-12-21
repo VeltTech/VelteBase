@@ -1,0 +1,585 @@
+"use client";
+
+import { type ReactNode, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  BinocularsIcon,
+  ListIcon,
+  SidebarSimpleIcon,
+  XIcon,
+  BookOpenTextIcon,
+  BroadcastIcon,
+  DatabaseIcon,
+  DownloadSimpleIcon,
+  FolderSimpleIcon,
+  GearSixIcon,
+  HouseIcon,
+  KeyIcon,
+  LightbulbIcon,
+  ListDashesIcon,
+  LightningIcon,
+  LockKeyIcon,
+  PuzzlePieceIcon,
+  ShieldCheckIcon,
+  SignOutIcon,
+  SquaresFourIcon,
+  TableIcon,
+  TerminalWindowIcon,
+  type Icon,
+} from "@phosphor-icons/react";
+import { ProjectHeader } from "@/components/project/project-header";
+import { StatusBadge } from "@/components/bits";
+import { Mark } from "@/components/mark";
+import { InstallApp } from "@/components/install-app";
+import { NotificationBell } from "@/components/notifications";
+import { ConnectDetails, type ConnectTab } from "@/components/project/connect";
+import { STUDIO, useProject } from "@/components/project/project-data";
+import { useSession } from "@/components/session";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { projectPath } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { ROLES } from "@/lib/vocabulary";
+
+const ITEM =
+  "flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-left md:w-full text-sm whitespace-nowrap text-muted-foreground outline-none transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 md:h-8";
+const CURRENT = "bg-ok/10 font-semibold text-ok hover:bg-ok/15 hover:text-ok";
+
+/* Whether the project menu shows names beside its icons. Remembered on this
+   computer. Start with a compact rail and respect an existing choice. */
+const RAIL = "velte-rail";
+
+/* The database tools have their own address, which shares no storage with
+   this one, and their menu follows the same choice. A cookie reaches both. */
+function sharedRail() {
+  const found = document.cookie.match(/(?:^|; )velte_rail=(wide|compact)/);
+  return found ? found[1] : null;
+}
+
+function shareRail(wide: boolean) {
+  document.cookie = `velte_rail=${wide ? "wide" : "compact"}; Path=/; Max-Age=31536000; SameSite=Lax`;
+}
+
+function watchRail(notify: () => void) {
+  // A choice made before the two menus shared it is passed on once.
+  if (!sharedRail()) shareRail(railWide());
+  window.addEventListener("storage", notify);
+  window.addEventListener("pageshow", notify);
+  window.addEventListener(RAIL, notify);
+  return () => {
+    window.removeEventListener("storage", notify);
+    window.removeEventListener("pageshow", notify);
+    window.removeEventListener(RAIL, notify);
+  };
+}
+
+let memoryWide = false;
+
+function railWide() {
+  const shared = sharedRail();
+  if (shared) return shared === "wide";
+  try {
+    return window.localStorage.getItem(RAIL) === "wide";
+  } catch {
+    return memoryWide;
+  }
+}
+
+function setRailWide(wide: boolean) {
+  memoryWide = wide;
+  try {
+    window.localStorage.setItem(RAIL, wide ? "wide" : "compact");
+  } catch {
+    // Without storage the choice lasts until the page is reloaded.
+  }
+  shareRail(wide);
+  window.dispatchEvent(new Event(RAIL));
+}
+
+function clean(pathname: string) {
+  return pathname.replace(/\.html$/, "").replace(/\/+$/, "") || "/";
+}
+
+function NavText({ children }: { children: ReactNode }) {
+  const name = typeof children === "string" ? children : "";
+  const shortcut = (
+    {
+      "Project Overview": "H",
+      "Table Editor": "T",
+      "SQL Editor": "S",
+      Database: "D",
+      Storage: "B",
+      "API Keys": "K",
+    } as Record<string, string>
+  )[name];
+  return (
+    <>
+      <span className="nav-label">{children}</span>
+      <span className="rail-tip" aria-hidden>
+        Go to {children}
+        {shortcut && (
+          <span>
+            <kbd>G</kbd> then <kbd>{shortcut}</kbd>
+          </span>
+        )}
+      </span>
+    </>
+  );
+}
+
+function PageLink({
+  href,
+  icon: Glyph,
+  current,
+  rail = false,
+  children,
+}: {
+  href: string;
+  icon: Icon;
+  current: boolean;
+  /** One of a project's menu items, which match the database tools' menu. */
+  rail?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      aria-current={current ? "page" : undefined}
+      className={rail ? "rail-item" : cn(ITEM, current && CURRENT)}
+    >
+      <Glyph aria-hidden className={rail ? undefined : "size-4 shrink-0"} />
+      <NavText>{children}</NavText>
+    </Link>
+  );
+}
+
+/** A database tool. It opens in the project's Studio, already signed in. */
+function ToolLink({
+  icon: Glyph,
+  why,
+  current = false,
+  onOpen,
+  children,
+}: {
+  icon: Icon;
+  /** Why the tool cannot be opened right now, if it cannot. */
+  why: string;
+  /** One of Velte's own pages that belongs to this tool is open. */
+  current?: boolean;
+  onOpen: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-current={current ? "page" : undefined}
+      aria-disabled={why ? true : undefined}
+      title={why || undefined}
+      onClick={onOpen}
+      className="rail-item"
+    >
+      <Glyph aria-hidden />
+      <NavText>{children}</NavText>
+    </button>
+  );
+}
+
+function Group({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex gap-1 md:flex-col md:gap-0.5 md:border-b md:py-2.5 md:last:border-b-0">
+      {children}
+    </div>
+  );
+}
+
+export function Shell({ children }: { children: ReactNode }) {
+  const here = clean(usePathname());
+  const query = useSearchParams();
+  const view = query.get("view") ?? "overview";
+  // The database tools hand their Connect button over to this screen, and
+  // say in the address which part to open.
+  const asked = query.get("connect");
+  const wanted = (
+    ["keys", "app", "database", "storage", "agent"] as const
+  ).find((name) => name === asked) as ConnectTab | undefined;
+  const router = useRouter();
+  const { member, signOut } = useSession();
+  const {
+    ref,
+    valid,
+    project,
+    connecting,
+    setConnecting,
+    toolsBlocked: why,
+    openStudio,
+  } = useProject();
+
+  const inProject = here === "/project" && valid;
+  const [menu, setMenu] = useState(false);
+  const expand = useSyncExternalStore(watchRail, railWide, () => false);
+  const base = projectPath(ref);
+  const settings = ["settings", "activity"].includes(view);
+  const pool = query.get("pool") === "transaction" ? "transaction" : "session";
+
+  const nav = inProject ? (
+    <>
+      <Group>
+        <PageLink
+          rail
+          href={base}
+          icon={HouseIcon}
+          current={view === "overview"}
+        >
+          Project Overview
+        </PageLink>
+        <ToolLink
+          icon={TableIcon}
+          why={why}
+          onOpen={() => openStudio(STUDIO.tables)}
+        >
+          Table Editor
+        </ToolLink>
+        <ToolLink
+          icon={TerminalWindowIcon}
+          why={why}
+          onOpen={() => openStudio(STUDIO.sql)}
+        >
+          SQL Editor
+        </ToolLink>
+      </Group>
+      <Group>
+        <ToolLink
+          icon={DatabaseIcon}
+          why={why}
+          onOpen={() => openStudio(STUDIO.database)}
+        >
+          Database
+        </ToolLink>
+        {why ? (
+          // Its settings are Velte's own pages, and can be read while the
+          // database tools cannot be opened.
+          <PageLink
+            rail
+            href={base + "&view=auth"}
+            icon={LockKeyIcon}
+            current={view === "auth"}
+          >
+            Authentication
+          </PageLink>
+        ) : (
+          <ToolLink
+            icon={LockKeyIcon}
+            why={why}
+            current={view === "auth"}
+            onOpen={() => openStudio(STUDIO.auth)}
+          >
+            Authentication
+          </ToolLink>
+        )}
+        <ToolLink
+          icon={FolderSimpleIcon}
+          why={why}
+          onOpen={() => openStudio(STUDIO.storage)}
+        >
+          Storage
+        </ToolLink>
+        <ToolLink
+          icon={LightningIcon}
+          why={why}
+          onOpen={() => openStudio(STUDIO.functions)}
+        >
+          Edge Functions
+        </ToolLink>
+        <ToolLink
+          icon={BroadcastIcon}
+          why={why}
+          onOpen={() => openStudio(STUDIO.realtime)}
+        >
+          Realtime
+        </ToolLink>
+      </Group>
+      <Group>
+        <ToolLink
+          icon={LightbulbIcon}
+          why={why}
+          onOpen={() => openStudio(STUDIO.advisors)}
+        >
+          Advisors
+        </ToolLink>
+        <ToolLink
+          icon={BinocularsIcon}
+          why={why}
+          onOpen={() => openStudio(STUDIO.observability)}
+        >
+          Observability
+        </ToolLink>
+        {member.role !== "viewer" && (
+          <PageLink
+            rail
+            href={base + "&view=logs"}
+            icon={ListDashesIcon}
+            current={view === "logs"}
+          >
+            Logs
+          </PageLink>
+        )}
+        <ToolLink
+          icon={PuzzlePieceIcon}
+          why={why}
+          onOpen={() => openStudio(STUDIO.integrations)}
+        >
+          Integrations
+        </ToolLink>
+      </Group>
+      <Group>
+        <PageLink
+          rail
+          href={base + "&view=backups"}
+          icon={ShieldCheckIcon}
+          current={view === "backups"}
+        >
+          Backups &amp; Recovery
+        </PageLink>
+        {member.role === "owner" && (
+          <PageLink
+            rail
+            href={base + "&view=import"}
+            icon={DownloadSimpleIcon}
+            current={view === "import"}
+          >
+            Import data
+          </PageLink>
+        )}
+        {project?.connection && (
+          <PageLink
+            rail
+            href={base + "&view=keys"}
+            icon={KeyIcon}
+            current={view === "keys" || view === "signing"}
+          >
+            API Keys
+          </PageLink>
+        )}
+        <PageLink
+          rail
+          href={base + "&view=settings"}
+          icon={GearSixIcon}
+          current={settings}
+        >
+          Project Settings
+        </PageLink>
+      </Group>
+    </>
+  ) : (
+    <Group>
+      <PageLink
+        href="/"
+        icon={SquaresFourIcon}
+        current={here === "/" || here === "/project"}
+      >
+        Projects
+      </PageLink>
+      <PageLink
+        href="/guide"
+        icon={BookOpenTextIcon}
+        current={here === "/guide"}
+      >
+        Guide
+      </PageLink>
+      <PageLink
+        href="/settings"
+        icon={GearSixIcon}
+        current={here === "/settings"}
+      >
+        Settings
+      </PageLink>
+    </Group>
+  );
+
+  const slash = (
+    <span aria-hidden className="text-lg font-light text-border select-none">
+      /
+    </span>
+  );
+
+  return (
+    <>
+      <a
+        href="#main"
+        className="sr-only rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[70]"
+      >
+        Skip to content
+      </a>
+      {inProject ? (
+        <ProjectHeader />
+      ) : (
+        <header className="sticky top-0 z-40 flex h-12 shrink-0 items-center gap-2.5 border-b bg-card px-3 sm:px-4">
+          <Link
+            href="/"
+            aria-label="Velte, all projects"
+            className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
+          >
+            <Mark className="size-6 text-xs" />
+          </Link>
+          {slash}
+          <Link
+            href="/"
+            className={cn(
+              "flex min-w-0 items-center gap-2 rounded-md text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
+              inProject && "hidden sm:flex",
+            )}
+          >
+            <span className="truncate">{member.organization}</span>
+            <span className="hidden rounded-full border px-1.5 py-px font-mono text-[0.625rem] tracking-wider text-muted-foreground uppercase sm:inline">
+              {ROLES[member.role].label}
+            </span>
+          </Link>
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            <span className="hidden max-w-56 truncate pr-1 text-xs text-muted-foreground lg:block">
+              {member.email}
+            </span>
+            <InstallApp className="inline-flex size-8 items-center justify-center rounded-full border border-input bg-background text-foreground hover:bg-muted md:size-7" />
+            <NotificationBell className="inline-flex size-8 items-center justify-center rounded-full border border-input bg-background text-foreground hover:bg-muted md:size-7" />
+            <Button
+              variant="outline"
+              size="sm"
+              className="md:h-7"
+              onClick={signOut}
+            >
+              <SignOutIcon aria-hidden />
+              <span
+                className={inProject ? "sr-only sm:not-sr-only" : undefined}
+              >
+                Sign out
+              </span>
+            </Button>
+          </div>
+        </header>
+      )}
+
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col md:flex-row",
+          inProject && "project-frame",
+        )}
+      >
+        <nav
+          aria-label={inProject ? "Project" : "Workspace"}
+          className={cn(
+            "relative flex shrink-0 flex-col gap-1 border-b bg-card px-2 py-1.5 md:sticky md:top-12 md:h-[calc(100dvh-3rem)] md:w-52 md:gap-0 md:overflow-y-auto md:border-r md:border-b-0 md:py-0",
+            inProject && "project-rail",
+            inProject && !expand && "rail-compact",
+          )}
+        >
+          {!inProject && (
+            <span className="hidden px-2.5 pt-5 pb-1 font-mono text-[11px] tracking-widest text-muted-foreground uppercase md:block">
+              Workspace
+            </span>
+          )}
+          {inProject && (
+            <div className="flex items-center justify-between gap-2 px-1 md:hidden">
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-expanded={menu}
+                aria-controls="navigation-links"
+                onClick={() => setMenu(!menu)}
+              >
+                {menu ? <XIcon aria-hidden /> : <ListIcon aria-hidden />}{" "}
+                Project menu
+              </Button>
+              {project && <StatusBadge state={project.live} animate={false} />}
+            </div>
+          )}
+          <div
+            id="navigation-links"
+            onClick={(event) => {
+              if ((event.target as HTMLElement).closest("a,button"))
+                setMenu(false);
+            }}
+            className={cn(
+              "flex gap-1 md:flex md:flex-col md:gap-0",
+              inProject
+                ? "flex-col max-md:[&>div]:grid max-md:[&>div]:grid-cols-2 max-md:[&>div]:border-t max-md:[&>div]:py-1 max-md:[&_button]:whitespace-normal max-md:[&_a]:whitespace-normal"
+                : "overflow-x-auto",
+              inProject && !menu && "hidden",
+            )}
+          >
+            {nav}
+          </div>
+          {inProject && (
+            <button
+              type="button"
+              className="rail-size"
+              onClick={() => setRailWide(!expand)}
+              title={expand ? "Collapse the menu" : "Expand the menu"}
+              aria-label={expand ? "Collapse the menu" : "Expand the menu"}
+              aria-expanded={expand}
+            >
+              <SidebarSimpleIcon size={16} aria-hidden />
+            </button>
+          )}
+        </nav>
+        <main id="main" tabIndex={-1} className="min-w-0 flex-1 outline-none">
+          <div
+            className={
+              inProject && view === "overview"
+                ? "overview-wrap"
+                : inProject && view === "logs" && member.role !== "viewer"
+                  ? "logs-wrap"
+                  : inProject && view === "auth"
+                    ? "w-full"
+                    : inProject && view === "import"
+                      ? "w-full px-4 pt-8 pb-20 sm:px-6 lg:px-8 lg:pb-0"
+                      : inProject && view === "backups"
+                        ? "w-full max-w-[100rem] px-4 pt-8 pb-20 sm:px-6 lg:px-8"
+                        : "mx-auto w-full max-w-6xl px-4 pt-8 pb-20 sm:px-6 lg:px-10"
+            }
+          >
+            {children}
+          </div>
+        </main>
+      </div>
+
+      {project?.connection ? (
+        <Dialog
+          open={connecting || Boolean(wanted)}
+          onOpenChange={(open) => {
+            setConnecting(open);
+            if (!open && wanted) {
+              const rest = new URLSearchParams(query.toString());
+              rest.delete("connect");
+              rest.delete("pool");
+              router.replace("/project?" + rest.toString(), { scroll: false });
+            }
+          }}
+        >
+          <DialogContent className="connect-modal sm:max-w-3xl">
+            <DialogHeader>
+              <DialogTitle className="break-words pr-7">
+                Connect to {project.name}
+              </DialogTitle>
+              <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                <span className="local-chip">Local only</span>
+                These addresses work on the computer running Velte.
+              </DialogDescription>
+            </DialogHeader>
+            <ConnectDetails
+              key={[ref, wanted ?? "keys", pool].join("-")}
+              initialPool={pool}
+              connection={project.connection}
+              start={wanted}
+            />
+          </DialogContent>
+        </Dialog>
+      ) : null}
+    </>
+  );
+}

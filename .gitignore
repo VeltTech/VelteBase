@@ -1,0 +1,25 @@
+# Velte's own state: the catalog, every project's passwords and keys, recovery keys.
+.velte/
+# Settings files with secrets, anywhere.
+.env
+.env.*
+auth.env
+*.pem
+*.key
+*.age
+# Made on each computer.
+.venv/
+venv/
+node_modules/
+__pycache__/
+*.pyc
+.ruff_cache/
+.pytest_cache/
+ui/.next/
+ui/out/
+*.tsbuildinfo
+artifacts/
+# Notes and logs from running it.
+.agentx/
+*.log
+debug.log

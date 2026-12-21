@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Velte · Project console</title>
+    <link rel="stylesheet" href="/assets/style.css" />
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <header class="bar">
+      <a class="brand" href="#/projects"
+        ><b class="mark" aria-hidden="true">V</b> Velte</a
+      ><span class="product">Platform console</span><span id="who"></span>
+    </header>
+    <main id="view"></main>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="create">
+      <form id="project-form">
+        <h2>New project</h2>
+        <p>
+          Velte builds a separate PostgreSQL database with its own sign-in,
+          file storage and functions. It usually takes a few minutes, and you
+          can watch each step.
+        </p>
+        <label
+          >Project name<input
+            name="name"
+            maxlength="70"
+            required
+            autocomplete="off"
+            placeholder="Gallery Demo" /></label
+        ><label
+          >Deployment region<input value="Local · single region" readonly
+        /></label>
+        <p class="err" role="alert"></p>
+        <div class="actions">
+          <button class="soft" id="cancel" type="button">Cancel</button
+          ><button>Create project</button>
+        </div>
+      </form>
+    </dialog>
+    <template id="login"
+      ><section class="signin">
+        <h1>Sign in to your workspace</h1>
+        <p>
+          Use the email and password chosen when Velte was first started on
+          this computer.
+        </p>
+        <form>
+          <label
+            >Email address<input
+              type="email"
+              name="email"
+              required
+              autocomplete="username" /></label
+          ><label
+            >Password<input
+              type="password"
+              name="password"
+              required
+              autocomplete="current-password"
+          /></label>
+          <p class="err" role="alert"></p>
+          <button>Sign in</button>
+        </form>
+        <p class="hint">
+          No account yet? Someone with access to this computer can add one from
+          a terminal in the Velte folder:
+          <code>python manage.py add-user EMAIL</code>
+        </p>
+      </section></template
+    >
+  </body>
+</html>
