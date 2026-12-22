@@ -31,8 +31,23 @@ class ProvisionError(Exception):
     """Safe to display to a project member."""
 
 
+# A process manager such as PM2 gives the program it starts a Node.js IPC
+# channel through these. Velte's own Node.js helpers must not inherit them:
+# the channel does not exist in a grandchild, and Node.js aborts (signal 6).
+PARENT_CHANNEL = ("NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE")
+
+
+def child_env(env=None):
+    """The environment for a program Velte starts."""
+    env = dict(os.environ if env is None else env)
+    for name in PARENT_CHANNEL:
+        env.pop(name, None)
+    return env
+
+
 def command(
-    args, *, cwd=None, data=None, timeout=120, error="Command failed", env=None
+    args, *, cwd=None, data=None, timeout=120, error="Command failed", env=None,
+    say=False,
 ):
     try:
         answer = subprocess.run(
@@ -42,7 +57,7 @@ def command(
             capture_output=True,
             timeout=timeout,
             check=False,
-            env=env,
+            env=child_env(env),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ProvisionError(error) from exc
@@ -54,6 +69,19 @@ def command(
             raise ProvisionError(
                 "Docker access denied. Start Docker Desktop and run Velte from the same account that can run docker info."
             )
+        if say:
+            lines = [
+                line.strip()
+                for line in answer.stderr.decode(errors="replace").splitlines()
+                if line.strip()
+            ]
+            named = [
+                line for line in lines
+                if re.search(r"unhealthy|error|fail|exited|denied|conflict|in use", line, re.I)
+            ]
+            reason = safe_reason((named or lines or [""])[-1])
+            if reason:
+                raise ProvisionError(error + " Reason: " + reason + ".")
         raise ProvisionError(error)
     return answer.stdout
 
@@ -71,6 +99,7 @@ def sdk_probe(entries, *, timeout, error):
             capture_output=True,
             timeout=timeout,
             check=False,
+            env=child_env(),
         )
     except subprocess.TimeoutExpired as exc:
         raise ProvisionError(
@@ -89,7 +118,10 @@ def safe_reason(text):
     """One line fit to show a project member: no URL query, no long token-like
     words, only plain characters."""
     text = re.sub(r"\?\S*", "", text)
-    text = " ".join(w for w in text.split() if len(w) <= 32)
+    text = " ".join(
+        w for w in text.split()
+        if len(w) <= 32 or re.fullmatch(r"velte-[0-9a-f]{20}-[a-z]+(-[a-z]+)*-[0-9]+", w)
+    )
     return re.sub(r"[^A-Za-z0-9 ,.:'()_-]", "", text)[:160].strip(" .:")
 
 
@@ -1252,6 +1284,33 @@ def compose(path, project, args, **kwargs):
     )
 
 
+START_ERROR = "The project's services did not start."
+
+
+def start_services(path, project, *, run=None, pause=time.sleep, tries=3):
+    """Start a project's containers and wait until each reports healthy.
+
+    Compose stops waiting the moment one container is marked unhealthy, which a
+    slow first start on a small server can do for a few seconds before it
+    recovers. Containers already up stay up, so another try only waits for the
+    ones still settling."""
+    run = run or compose
+    for attempt in range(1, tries + 1):
+        try:
+            return run(
+                path,
+                project,
+                ["up", "-d", "--wait", "--wait-timeout", "360"],
+                timeout=1200,
+                error=START_ERROR,
+                say=True,
+            )
+        except ProvisionError as exc:
+            if attempt == tries or str(exc).startswith("Docker access denied"):
+                raise
+            pause(20)
+
+
 def provision(store, project):
     def step(message):
         store.transition(project["id"], "provisioning", message)
@@ -1290,13 +1349,7 @@ def provision(store, project):
         error="Docker rejected the project configuration.",
     )
     step("Starting project containers")
-    compose(
-        path,
-        project,
-        ["up", "-d", "--wait", "--wait-timeout", "360"],
-        timeout=1200,
-        error="The project's services did not start. Inspect this project's Compose logs and retry.",
-    )
+    start_services(path, project)
     if has_studio_entry(path):
         (path / ".velte-gateway").write_text(GATEWAY_REVISION, encoding="utf8")
     step("Applying database and storage policies")

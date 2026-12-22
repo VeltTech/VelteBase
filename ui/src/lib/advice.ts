@@ -40,6 +40,7 @@ export function advice(reason: string, ref: string): string[] {
     [
       /services did not start/i,
       [
+        "The reason above names the service that did not become healthy. Velte already tried three times.",
         inspect,
         "If another program is using this project's ports, close it or free the port.",
         "The first start downloads several large images. On a slow connection, a retry often finishes the job.",
