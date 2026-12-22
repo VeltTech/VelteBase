@@ -20,6 +20,43 @@ ME="$(id -un)"
 step() { echo "::group::$1"; }
 done_() { echo "::endgroup::"; }
 
+# What Velte is in the middle of: projects being set up, paused or deleted,
+# and running backup or restore jobs. Read-only, from the catalogue; counts
+# only, since the Actions log of a public repository is public.
+busy() {
+  [ -f "$STATE/console.db" ] || return 0
+  python3 - "$STATE/console.db" <<'PY'
+import sqlite3, sys
+try:
+    con = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True, timeout=10)
+    work = con.execute(
+        "select 'project ' || state, count(*) from projects"
+        " where state in ('queued', 'provisioning', 'pausing', 'deleting') group by state"
+        " union all select 'job ' || state, count(*) from recovery_jobs"
+        " where state in ('running', 'cancelling') group by state"
+    ).fetchall()
+except sqlite3.Error:
+    work = []
+print(", ".join("%d %s" % (n, what) for what, n in work))
+PY
+}
+
+# Restarting Velte stops what it is doing, so wait until it is quiet.
+wait_quiet() {
+  local most="$1" waited=0 now
+  while :; do
+    now="$(busy)"
+    [ -z "$now" ] && return 0
+    if [ "$waited" -ge "$most" ]; then
+      echo "::error::Velte is still busy after ${waited}s ($now). Nothing was restarted; run the workflow again later."
+      return 1
+    fi
+    echo "Waiting for Velte to finish: $now"
+    sleep 15
+    waited=$((waited + 15))
+  done
+}
+
 step "Docker"
 if ! command -v docker >/dev/null 2>&1; then
   sudo apt-get update -qq
@@ -29,6 +66,11 @@ sudo systemctl enable --now docker >/dev/null
 id -nG "$ME" | grep -qw docker || sudo usermod -aG docker "$ME"
 docker --version
 sudo docker compose version
+done_
+
+step "Wait until no project is being set up"
+wait_quiet 900
+echo "quiet"
 done_
 
 step "Code at ${VELTE_SHA:0:7}"
@@ -91,6 +133,7 @@ if [ "$OWNERS" = "0" ]; then
   echo "  cd $APP && VELTE_STATE=$STATE $VENV/bin/python manage.py add-user YOUR-EMAIL --role owner"
   echo "waiting-for-owner"
 else
+  wait_quiet 600
   if pm2 describe "$SERVICE" >/dev/null 2>&1; then
     pm2 restart "$SERVICE" --update-env >/dev/null
   else
