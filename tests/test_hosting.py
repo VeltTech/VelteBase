@@ -506,3 +506,56 @@ class SignInDefaults(unittest.TestCase):
                 signin.write_own(path, {})
                 self.assertFalse(signin.public_defaults(path))
                 self.assertEqual(signin.own(path), {})
+
+
+class BehindTheProxy(unittest.TestCase):
+    """The real web server, with a request as the proxy sends it."""
+
+    def answer(self, server, headers):
+        import http.client
+        import threading
+
+        threading.Thread(target=server.run, daemon=True).start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", server.effective_port, timeout=10)
+            conn.request("GET", "/sign-in", headers=headers)
+            reply = conn.getresponse()
+            status, location = reply.status, reply.getheader("Location")
+            conn.close()
+            return status, location
+        finally:
+            server.close()
+
+    def test_an_https_visit_through_the_proxy_is_not_sent_round_again(self):
+        from manage import console_server
+
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, root, True)
+        store = Store(root)
+        self.addCleanup(store.db.dispose)
+        public = Public("https://console.example.test", "console.example.test", 1)
+        server = console_server(app_for(store, public_address=public), 0, public)
+        status, location = self.answer(server, {
+            "Host": "console.example.test",
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-Host": "console.example.test",
+            "X-Forwarded-For": "203.0.113.9",
+        })
+        self.assertNotEqual(status, 308, location)
+
+    def test_plain_http_on_the_domain_still_goes_to_https(self):
+        from manage import console_server
+
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, root, True)
+        store = Store(root)
+        self.addCleanup(store.db.dispose)
+        public = Public("https://console.example.test", "console.example.test", 1)
+        server = console_server(app_for(store, public_address=public), 0, public)
+        status, location = self.answer(server, {
+            "Host": "console.example.test",
+            "X-Forwarded-Proto": "http",
+            "X-Forwarded-Host": "console.example.test",
+            "X-Forwarded-For": "203.0.113.9",
+        })
+        self.assertEqual((status, location), (308, "https://console.example.test/sign-in"))

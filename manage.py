@@ -239,6 +239,24 @@ def doctor(store):
     return ok
 
 
+def console_server(app, port, public=None):
+    """The console's web server, on this computer only.
+
+    Behind a web server on a public address, waitress would otherwise drop the
+    X-Forwarded headers the proxy adds, before Velte's own ProxyFix could read
+    them: every https visit would look like http and be sent to https again,
+    without end. Velte trusts exactly the configured number of proxies itself,
+    and only programs on this computer can reach 127.0.0.1.
+    """
+    return create_server(
+        app,
+        host="127.0.0.1",
+        port=port,
+        threads=8,
+        clear_untrusted_proxy_headers=not public,
+    )
+
+
 def pilot_projects(store, create=False):
     with store.db.connect() as con:
         owner = (
@@ -498,15 +516,14 @@ def main():
             )
         public = from_environment()
         try:
-            server = create_server(
+            server = console_server(
                 app_for(
                     store,
                     second_required=args.second_step == "required",
                     public_address=public,
                 ),
-                host="127.0.0.1",
-                port=args.port,
-                threads=8,
+                args.port,
+                public,
             )
         except OSError as exc:
             raise ValueError(

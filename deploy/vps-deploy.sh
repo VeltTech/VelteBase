@@ -6,7 +6,7 @@
 #   VELTE_SHA     the commit to deploy
 #   VELTE_REPO    the repository to fetch it from
 # Every step can run again safely. It touches only Velte's own folder, its
-# service, Docker, and its own nginx site; other sites are never edited.
+# PM2 entry, Docker, and its own nginx site; other sites are never edited.
 set -euo pipefail
 : "${VELTE_DIR:?}" "${VELTE_DOMAIN:?}" "${VELTE_SHA:?}" "${VELTE_REPO:?}"
 
@@ -54,38 +54,27 @@ step "Console screens"
 (cd "$APP/ui" && npm ci --no-audit --no-fund && npm run build)
 done_
 
-step "Service"
-NODE_DIR="$(dirname "$(command -v node)")"
-UNIT="/etc/systemd/system/$SERVICE.service"
-WANTED="$(cat <<EOF
-[Unit]
-Description=Velte database platform (console and worker)
-After=network-online.target docker.service
-Wants=network-online.target docker.service
-
-[Service]
-User=$ME
-Group=$ME
-SupplementaryGroups=docker
-WorkingDirectory=$APP
-Environment=VELTE_STATE=$STATE
-Environment=VELTE_PUBLIC_URL=https://$VELTE_DOMAIN
-Environment=VELTE_PROXY_HOPS=1
-Environment=PYTHONUNBUFFERED=1
-Environment=PATH=$NODE_DIR:/usr/local/bin:/usr/bin:/bin
-ExecStart=$VENV/bin/python manage.py serve --port $PORT --second-step required
-Restart=always
-RestartSec=5
-NoNewPrivileges=true
-
-[Install]
-WantedBy=multi-user.target
+step "PM2"
+# Velte runs under the deploy user's PM2, beside the other apps. PM2's daemon
+# may predate deploy's docker group, so Velte starts through `sg docker`.
+RUN="$VELTE_DIR/run.sh"
+cat > "$RUN" <<EOF
+#!/usr/bin/env bash
+export VELTE_STATE=$STATE
+export VELTE_PUBLIC_URL=https://$VELTE_DOMAIN
+export VELTE_PROXY_HOPS=1
+export PYTHONUNBUFFERED=1
+export PATH=$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin
+cd $APP
+exec sg docker -c "exec $VENV/bin/python manage.py serve --port $PORT --second-step required"
 EOF
-)"
-if [ "$(sudo cat "$UNIT" 2>/dev/null || true)" != "$WANTED" ]; then
-  printf '%s\n' "$WANTED" | sudo tee "$UNIT" >/dev/null
+chmod 755 "$RUN"
+# An earlier deploy ran Velte as a system service: take that out first.
+if [ -e "/etc/systemd/system/$SERVICE.service" ]; then
+  sudo systemctl disable --now "$SERVICE" >/dev/null 2>&1 || true
+  sudo rm -f "/etc/systemd/system/$SERVICE.service"
   sudo systemctl daemon-reload
-  echo "service file written"
+  echo "system service removed; PM2 runs Velte now"
 fi
 OWNERS="$(cd "$APP" && VELTE_STATE="$STATE" "$VENV/bin/python" - <<'PY'
 import os
@@ -102,16 +91,21 @@ if [ "$OWNERS" = "0" ]; then
   echo "  cd $APP && VELTE_STATE=$STATE $VENV/bin/python manage.py add-user YOUR-EMAIL --role owner"
   echo "waiting-for-owner"
 else
-  sudo systemctl enable "$SERVICE" >/dev/null 2>&1
-  sudo systemctl restart "$SERVICE"
+  if pm2 describe "$SERVICE" >/dev/null 2>&1; then
+    pm2 restart "$SERVICE" --update-env >/dev/null
+  else
+    pm2 start "$RUN" --name "$SERVICE" --interpreter bash --kill-timeout 15000 --time >/dev/null
+  fi
+  pm2 save >/dev/null
   for i in $(seq 1 60); do
-    code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/" || true)"
+    code="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $VELTE_DOMAIN" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $VELTE_DOMAIN" "http://127.0.0.1:$PORT/sign-in" || true)"
     [ "$code" = "200" ] && break
     sleep 2
   done
-  echo "console answers on 127.0.0.1:$PORT: $code"
+  pm2 describe "$SERVICE" | grep -E "status|restarts|uptime" | head -3
+  echo "console answers an https visit through the proxy: $code"
   if [ "$code" != "200" ]; then
-    sudo journalctl -u "$SERVICE" -n 40 --no-pager | sed -E 's/(PASSWORD|SECRET|KEY)=[^ ]*/\1=…/g'
+    pm2 logs "$SERVICE" --lines 40 --nostream | sed -E 's/(PASSWORD|SECRET|KEY)=[^ ]*/\1=…/g'
     exit 1
   fi
 fi
