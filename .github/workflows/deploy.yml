@@ -1,0 +1,88 @@
+name: Test and deploy to the VPS
+
+# Every push to main runs the tests, then deploys that commit to the VPS.
+# "Run workflow" on the Actions tab does the same by hand.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time; a newer push waits for the one running.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          pip install -q -r requirements.txt
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Tests
+        run: python -m unittest discover -s tests -p "test_*.py"
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: production
+      url: https://${{ vars.VELTE_DOMAIN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SSH key and the server's host key
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Deploy
+        id: deploy
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          SSH_USER: ${{ vars.VPS_USER }}
+          SSH_PORT: ${{ vars.VPS_PORT }}
+          VELTE_DIR: ${{ vars.VELTE_DIR }}
+          VELTE_DOMAIN: ${{ vars.VELTE_DOMAIN }}
+          VELTE_SHA: ${{ github.sha }}
+          VELTE_REPO: https://github.com/${{ github.repository }}.git
+        run: |
+          remote="$(printf 'VELTE_DIR=%q VELTE_DOMAIN=%q VELTE_SHA=%q VELTE_REPO=%q bash -s' \
+            "$VELTE_DIR" "$VELTE_DOMAIN" "$VELTE_SHA" "$VELTE_REPO")"
+          ssh -i ~/.ssh/deploy_key -p "${SSH_PORT:-22}" \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+            "$SSH_USER@$HOST" "$remote" < deploy/vps-deploy.sh | tee deploy.log
+          if grep -qx 'waiting-for-owner' deploy.log; then
+            echo "owner=missing" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: The console answers at its public address
+        if: steps.deploy.outputs.owner != 'missing'
+        env:
+          VELTE_DOMAIN: ${{ vars.VELTE_DOMAIN }}
+        run: |
+          code="$(curl -s -o /dev/null -w '%{http_code}' --retry 5 --retry-delay 5 "https://$VELTE_DOMAIN/")"
+          echo "https://$VELTE_DOMAIN answers $code"
+          test "$code" = "200"
+
+      - name: Remove the key from the runner
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
