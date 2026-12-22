@@ -339,6 +339,7 @@ with tempfile.TemporaryDirectory() as folder:
     Thread(target=studio.serve_forever, daemon=True).start()
     gateway = "http://127.0.0.1:" + str(studio.server_port)
     web.url = lambda project: gateway  # the project's address, for this run
+    web.public_url = lambda project: gateway  # and the one people are shown
 
     def build(store, project):
         """Hold successive stages so the UI must move its active indicator."""
@@ -599,7 +600,7 @@ with tempfile.TemporaryDirectory() as folder:
                 dialog.get_by_role("button", name="Hide the S3 secret access key").click()
                 expect(dialog).not_to_contain_text("fixture-s3-secret-for-tests-only")
                 dialog.get_by_role("tab", name="AgentX").click()
-                expect(dialog).to_contain_text("/mcp add velte-gallery-demo -- ")
+                expect(dialog).to_contain_text("/mcp add velte-gallery-demo http")
                 expect(dialog).to_contain_text("Asks you first")
                 shot(page, "07-connect-agent")
                 page.keyboard.press("Escape")
@@ -627,6 +628,19 @@ with tempfile.TemporaryDirectory() as folder:
                     expect(dialog).to_have_count(0)
                     expect(page).not_to_have_url(re.compile("connect="))
 
+                # Storage's S3 page, as Supabase lays it out: its own menu,
+                # the connection, then the access key, hidden until asked.
+                page.goto(page.url.split("&")[0] + "&view=storage&page=s3")
+                expect(main.get_by_role("heading", name="S3 Configuration", level=1)).to_be_visible()
+                storage = main.get_by_role("navigation", name="Storage")
+                expect(storage.get_by_role("group", name="Manage")).to_contain_text("Files")
+                expect(storage.get_by_role("link", name="S3")).to_have_attribute("aria-current", "page")
+                expect(main.get_by_role("heading", name="Connection")).to_be_visible()
+                expect(main).to_contain_text("/storage/v1/s3")
+                expect(main).to_contain_text("fixture-s3-id")
+                expect(main).not_to_contain_text("fixture-s3-secret-for-tests-only")
+                no_sideways_scroll(page, "the S3 page")
+                shot(page, "07c-storage-s3")
                 nav.get_by_role("link", name="API Keys", exact=True).click()
                 expect(main.get_by_role("heading", name="API Keys", level=1)).to_be_visible()
                 expect(main).not_to_contain_text("fixture-private-for-tests-only")

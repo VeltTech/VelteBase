@@ -42,6 +42,9 @@
      gives its page for the same thing. Studio's pages for these ask a hosted
      service that is not here. */
   var AUTH = OVERVIEW + "&view=auth&page=";
+  /* Storage's S3 page is Velte's own: Studio's asks Supabase's hosted
+     service for its switch and keys. */
+  var S3 = OVERVIEW + "&view=storage&page=s3";
   var AUTH_MOVED = {
     providers: "signin",
     sessions: "sessions",
@@ -75,6 +78,9 @@
     /* Logs are Velte's page too: it reads them from the services themselves. */
     if (path === "/project/default/logs" || path.indexOf("/project/default/logs/") === 0) {
       return LOGS;
+    }
+    if (path === "/project/default/storage/s3" || path.indexOf("/project/default/storage/s3/") === 0) {
+      return S3;
     }
     var auth = "/project/default/auth/";
     if (path.indexOf(auth) === 0) {
@@ -158,6 +164,48 @@
     authItems(users.parentElement, policies, AUTH_MANAGE);
     list.insertBefore(notify, group.nextSibling);
     authItems(policies.parentElement, policies, AUTH_CONFIGURE);
+  }
+
+  /* The menu beside Storage. Studio lists Files under Manage; Velte's S3
+     page is added under Configuration, as Supabase's menu has it. */
+  function storageMenu() {
+    var made = document.querySelector("[data-velte-storage]");
+    var nav =
+      location.pathname.indexOf("/project/default/storage/") === 0
+        ? document.querySelector('nav[aria-label="Sidebar"]')
+        : null;
+    var files = nav && nav.querySelector('a[href="/project/default/storage/files"]');
+    var list = files && files.closest("ul");
+    var group = files;
+    while (group && group.parentElement && group.parentElement.parentElement !== list) group = group.parentElement;
+    if (made && group && made.previousElementSibling === group) return;
+    if (made) made.remove();
+    if (!group || !group.parentElement) return;
+    var config = group.cloneNode(true);
+    var heading = config.querySelector("span span");
+    var link = config.querySelector("a");
+    var name = link && link.querySelector("p");
+    var item = link && link.querySelector("li");
+    if (!heading || !name || !item) return;
+    heading.textContent = "Configuration";
+    link.setAttribute("href", S3);
+    link.removeAttribute("data-state");
+    name.textContent = "S3";
+    item.removeAttribute("aria-current");
+    /* Not the page that is open: drop the marks of the current item. */
+    var marks = ["font-semibold", "bg-sidebar-accent", "z-10"];
+    var all = [item].concat(Array.prototype.slice.call(item.querySelectorAll("*")));
+    for (var i = 0; i < all.length; i++) {
+      for (var m = 0; m < marks.length; m++) all[i].classList.remove(marks[m]);
+      if (all[i].classList.contains("text-foreground")) {
+        all[i].classList.remove("text-foreground");
+        all[i].classList.add("text-foreground-light");
+      }
+    }
+    var extra = config.querySelectorAll("a");
+    for (var k = 1; k < extra.length; k++) extra[k].parentElement.removeChild(extra[k]);
+    config.setAttribute("data-velte-storage", "s3");
+    group.parentElement.insertBefore(config, group.nextSibling);
   }
 
   /* The project menu. It lists the same pages, in the same order and with
@@ -516,6 +564,7 @@
     }
     menu();
     authMenu();
+    storageMenu();
     choice();
     bell();
     var buttons = document.querySelectorAll("button:not([data-velte-seen])");

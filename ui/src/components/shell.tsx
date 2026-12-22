@@ -286,6 +286,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <ToolLink
           icon={FolderSimpleIcon}
           why={why}
+          current={view === "storage"}
           onOpen={() => openStudio(STUDIO.storage)}
         >
           Storage
@@ -534,7 +535,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 ? "overview-wrap"
                 : inProject && view === "logs" && member.role !== "viewer"
                   ? "logs-wrap"
-                  : inProject && view === "auth"
+                  : inProject && (view === "auth" || view === "storage")
                     ? "w-full"
                     : inProject && view === "import"
                       ? "w-full px-4 pt-8 pb-20 sm:px-6 lg:px-8 lg:pb-0"

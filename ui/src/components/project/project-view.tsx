@@ -14,6 +14,7 @@ import { ImportData } from "@/components/project/import-data";
 import { StudioSignIn } from "@/components/project/connect";
 import { ApiKeys, SigningKeys } from "@/components/project/keys";
 import { AuthSettings } from "@/components/project/auth-settings";
+import { StorageSettings } from "@/components/project/storage-settings";
 import { ConnectionPooling } from "@/components/project/pooling";
 import { STUDIO, useProject } from "@/components/project/project-data";
 import { ProjectOverview } from "@/components/project/overview";
@@ -416,6 +417,14 @@ export function ProjectView() {
           owner={owner}
           page={page}
         />
+      </>
+    );
+
+  if (view === "storage")
+    return (
+      <>
+        {stale}
+        <StorageSettings key={ref} connection={connection} owner={owner} />
       </>
     );
 

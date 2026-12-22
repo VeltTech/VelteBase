@@ -596,7 +596,7 @@ def name_who_asks(services, gateway="kong"):
 
 # Raised whenever the gateway's own configuration changes, so Docker recreates
 # it for projects made by an earlier version.
-GATEWAY_REVISION = "19"
+GATEWAY_REVISION = "20"
 # The first revision whose gateway has the sign-in route below.
 ENTRY_SINCE = 2
 STUDIO_ENTRY = "/velte-open"

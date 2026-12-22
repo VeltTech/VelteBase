@@ -396,6 +396,30 @@ class Gateway(TestCase):
         paths = [o for o, _ in runtime.OAUTH_OPEN.values()]
         self.assertEqual(len(paths), len(set(paths)))
 
+    def test_storage_lists_s3_under_configuration_on_both_sides(self):
+        script = (runtime.BASE / "runtime/studio-brand.js").read_text(encoding="utf8")
+        page = (runtime.BASE / "ui/src/components/project/storage-settings.tsx").read_text(
+            encoding="utf8"
+        )
+        view = (runtime.BASE / "ui/src/components/project/project-view.tsx").read_text(
+            encoding="utf8"
+        )
+        # Studio's menu gets Configuration > S3, which opens Velte's page, and
+        # Studio's own S3 page (it asks Supabase's hosted service) sends there.
+        self.assertIn('"&view=storage&page=s3"', script)
+        self.assertIn('heading.textContent = "Configuration"', script)
+        self.assertIn('name.textContent = "S3"', script)
+        self.assertIn('"/project/default/storage/s3"', script)
+        self.assertIn("storageMenu();", script)
+        # Velte's page: the same menu, and the same two sections.
+        self.assertIn('"&view=storage&page=s3"', page)
+        for words in ('heading="Manage"', 'heading="Configuration"', "S3 Configuration",
+                      '"Connection"', '"Access keys"', '"Endpoint"', '"Region"',
+                      "S3 protocol connection"):
+            self.assertIn(words, page)
+        self.assertIn('view === "storage"', view)
+        self.assertNotIn("$", script)
+
     def test_the_tools_get_the_same_authentication_menu_as_velte(self):
         script = (runtime.BASE / "runtime/studio-brand.js").read_text(encoding="utf8")
         pages = (runtime.BASE / "ui/src/components/project/auth-settings.tsx").read_text(encoding="utf8")
