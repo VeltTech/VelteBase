@@ -37,7 +37,7 @@ jobs:
   deploy:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     environment:
       name: production
       url: https://${{ vars.VELTE_DOMAIN }}
@@ -65,10 +65,11 @@ jobs:
           VELTE_SHA: ${{ github.sha }}
           VELTE_REPO: https://github.com/${{ github.repository }}.git
         run: |
+          set -o pipefail
           remote="$(printf 'VELTE_DIR=%q VELTE_DOMAIN=%q VELTE_SHA=%q VELTE_REPO=%q bash -s' \
             "$VELTE_DIR" "$VELTE_DOMAIN" "$VELTE_SHA" "$VELTE_REPO")"
           ssh -i ~/.ssh/deploy_key -p "${SSH_PORT:-22}" \
-            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=30 \
             "$SSH_USER@$HOST" "$remote" < deploy/vps-deploy.sh | tee deploy.log
           if grep -qx 'waiting-for-owner' deploy.log; then
             echo "owner=missing" >> "$GITHUB_OUTPUT"
@@ -79,7 +80,7 @@ jobs:
         env:
           VELTE_DOMAIN: ${{ vars.VELTE_DOMAIN }}
         run: |
-          code="$(curl -s -L --max-redirs 3 -o /dev/null -w '%{http_code}' --retry 5 --retry-delay 5 "https://$VELTE_DOMAIN/")"
+          code="$(curl -s -L --max-redirs 3 --connect-timeout 15 -m 30 -o /dev/null -w '%{http_code}' --retry 3 --retry-delay 5 "https://$VELTE_DOMAIN/")"
           echo "https://$VELTE_DOMAIN answers $code"
           test "$code" = "200"
 
