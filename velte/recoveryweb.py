@@ -542,4 +542,6 @@ def register(app, store):
         with drafts_lock:
             drafts.pop(token, None)
         keys_note("keys.adopt", "accepted", rid, sealing.key_name(held["drafted"]["recipient"]))
+        # Projects made before the key existed get their daily backup now.
+        schedule.start_waiting(store, g.member, data.get("timezone"))
         return jsonify(sealing.custody(store.root) | {"request": rid})

@@ -943,8 +943,9 @@ def app_for(store, *, second_required=False, public_address=None):
             made = store.create(g.member, name.strip(), key)
         except ValueError as exc:
             abort(409, str(exc))
-        # A new project is backed up every day unless someone turns it off.
-        schedule.starting_policy(store, made, g.member)
+        # A new project is backed up every day, at the time it was made, in
+        # the creator's own time zone, unless someone turns it off.
+        schedule.starting_policy(store, made, g.member, data.get("timezone"))
         return jsonify(public(made)), 202
 
     @app.get("/api/projects/<ref>")

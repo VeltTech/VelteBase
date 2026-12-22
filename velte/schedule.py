@@ -90,12 +90,14 @@ def save_policy(store, project, member, asked):
     return policy_of(store, project["ref"])
 
 
-def starting_policy(store, project, member):
+def starting_policy(store, project, member, timezone=None):
     """A new project starts with a daily backup, so it is protected without
-    anyone having to remember to switch it on. It uses the time zone of the
-    workspace's latest saved schedule, or UTC. Nothing is set when the
-    recovery key is not set up yet, since every run would fail, nor when the
-    project already has a schedule. Returns whether one was set."""
+    anyone having to remember to switch it on. It runs at the time of day the
+    project was made, in the time zone of the person who made it when their
+    browser said, else the workspace's latest saved schedule, else UTC.
+    Nothing is set when the recovery key is not set up yet, since every run
+    would fail (setting the key up gives waiting projects theirs), nor when
+    the project already has a schedule. Returns whether one was set."""
     if not sealing.ready(store.root):
         return False
     with store.db.connect() as con:
@@ -104,15 +106,52 @@ def starting_policy(store, project, member):
         earlier = con.execute(
             select(policies.c.timezone).where(policies.c.org == project["org"]).order_by(policies.c.updated.desc())
         ).first()
-    values = dict(DEFAULTS, enabled=1, timezone=earlier[0] if earlier else "UTC")
-    try:
-        zone(values["timezone"])
-    except PolicyIssue:
-        values["timezone"] = "UTC"
+    name = "UTC"
+    for candidate in (timezone, earlier[0] if earlier else None):
+        if isinstance(candidate, str) and 0 < len(candidate) <= 64:
+            try:
+                zone(candidate)
+            except PolicyIssue:
+                continue
+            name = candidate
+            break
+    made = made_at(project).astimezone(zone(name))
+    values = dict(DEFAULTS, enabled=1, timezone=name, hour=made.hour, minute=made.minute)
     values.update(org=project["org"], updated=now(), updated_by=member["id"])
     with store.db.begin() as con:
         con.execute(store.insert_once(policies, dict(project_ref=project["ref"], **values), ["project_ref"]))
     return True
+
+
+def made_at(project):
+    """When the project was made, or now when that is not known."""
+    try:
+        moment = datetime.fromisoformat(project.get("created") or "")
+    except (TypeError, ValueError):
+        return datetime.now(timezone.utc)
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def made_by_someone(project):
+    """A project someone created, not a restored copy or a branch Velte made."""
+    key = (project.get("request_key") or "").lower()
+    return not project.get("parent_ref") and not key.startswith(("restore-", "branch-"))
+
+
+def start_waiting(store, member, timezone=None):
+    """Once the recovery key is set up, every project someone created that has
+    no schedule yet gets its starting one. Returns how many did."""
+    with store.db.connect() as con:
+        waiting = con.execute(
+            select(projects)
+            .where(projects.c.org == member["org"])
+            .where(projects.c.ref.not_in(select(policies.c.project_ref)))
+        ).mappings().all()
+    return sum(
+        starting_policy(store, dict(row), member, timezone)
+        for row in waiting
+        if made_by_someone(row) and row["state"] not in ("deleting",)
+    )
 
 
 def at(policy, day, tz):

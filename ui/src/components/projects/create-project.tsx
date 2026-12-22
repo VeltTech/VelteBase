@@ -59,7 +59,7 @@ export function CreateProject({
     setError("");
     try {
       const project = await api<ProjectSummary>("projects", {
-        post: { name },
+        post: { name, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
         headers: { "Idempotency-Key": request.current.key },
       });
       request.current = { name: "", key: "" };

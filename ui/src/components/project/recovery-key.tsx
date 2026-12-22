@@ -152,7 +152,11 @@ export function RecoveryKeyPanel({
     setRefusal("");
     try {
       await api("recovery/keys/confirm", {
-        post: { token: draft.token, kit: text },
+        post: {
+          token: draft.token,
+          kit: text,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        },
       });
       reset();
       setJustDone(true);
