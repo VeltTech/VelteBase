@@ -1,11 +1,9 @@
 // What to try when a project stops. Text between backticks is shown as code.
 
 export function advice(reason: string, ref: string): string[] {
-  const folder = "`.velte/projects/" + ref + "/`";
+  void ref;
   const inspect =
-    "Open a terminal in " +
-    folder +
-    " and run `docker compose -f compose.yml ps` to see which service is unhealthy.";
+    "The Services list on this page marks any service that is not healthy. Open Logs in the project menu to read that service's recent lines.";
   const rules: [RegExp, string[]][] = [
     [
       /Docker engine unavailable/i,
@@ -50,9 +48,7 @@ export function advice(reason: string, ref: string): string[] {
     [
       /migration failed/i,
       [
-        "Open a terminal in " +
-          folder +
-          " and run `docker compose -f compose.yml logs db` to read the database's own error.",
+        "Open Logs in the project menu and choose the database service to read its own error.",
       ],
     ],
     [/Studio|gateway/i, [inspect]],
@@ -72,6 +68,7 @@ export function advice(reason: string, ref: string): string[] {
     [
       /SDK check failed/i,
       [
+        "The reason above names the check that failed.",
         "Retry. Services sometimes need a minute to settle after their first start, and a retry runs every check again.",
         inspect,
       ],

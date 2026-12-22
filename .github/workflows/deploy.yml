@@ -54,6 +54,26 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
 
+      # The network in front of the VPS drops some GitHub runners' SSH
+      # connections, so try a few times before giving up.
+      - name: Reach the VPS
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          SSH_USER: ${{ vars.VPS_USER }}
+          SSH_PORT: ${{ vars.VPS_PORT }}
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if ssh -i ~/.ssh/deploy_key -p "${SSH_PORT:-22}" -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o ConnectTimeout=20 "$SSH_USER@$HOST" true; then
+              echo "reached on attempt $attempt"
+              exit 0
+            fi
+            echo "Attempt $attempt did not reach the VPS; trying again in 30 seconds."
+            sleep 30
+          done
+          echo "::error::The VPS did not answer SSH from this GitHub runner. Nothing was changed; run the workflow again."
+          exit 1
+
       - name: Deploy
         id: deploy
         env:

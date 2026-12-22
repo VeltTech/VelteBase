@@ -3,6 +3,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
+// Every way out says why, on one line the console can show.
+const stop = (err) => {
+  console.error("SDK check failed: " + (err?.message || String(err)));
+  process.exit(1);
+};
+process.on("uncaughtException", stop);
+process.on("unhandledRejection", stop);
+
 const options = {
   auth: {
     persistSession: false,
@@ -171,6 +179,8 @@ async function blocked(
     );
 }
 let failed = false;
+let told = false;
+let cleanup = "";
 try {
   const apps = [];
   for (const [i, e] of entries.entries()) apps.push(await exercise(e, i));
@@ -245,6 +255,7 @@ try {
 } catch (err) {
   console.error("SDK check failed: " + err.message);
   failed = true;
+  told = true;
 } finally {
   for (const [client, ch] of subscriptions)
     await client.removeChannel(ch).catch(() => {});
@@ -254,15 +265,19 @@ try {
         await admin.storage.from("pilot-files").remove([path]),
         "File cleanup failed",
       );
-    } catch {
+    } catch (err) {
       failed = true;
+      cleanup ||= err.message;
     }
   for (const [admin, id] of accounts)
     try {
       ok(await admin.auth.admin.deleteUser(id), "User cleanup failed");
-    } catch {
+    } catch (err) {
       failed = true;
+      cleanup ||= err.message;
     }
   for (const client of clients) client.realtime.disconnect();
+  if (failed && !told)
+    console.error("SDK check failed: " + (cleanup || "unknown") + " after the checks passed");
   if (failed) process.exitCode = 1;
 }

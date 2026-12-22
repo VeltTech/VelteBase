@@ -72,21 +72,40 @@ def sdk_probe(entries, *, timeout, error):
             timeout=timeout,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ProvisionError(error) from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ProvisionError(
+            error + " Reason: it took longer than %d seconds." % timeout
+        ) from exc
+    except OSError as exc:
+        raise ProvisionError(
+            error + " Reason: Node.js could not be started (%s)." % safe_reason(exc.strerror or "")
+        ) from exc
     if answer.returncode:
-        output = answer.stderr.decode(errors="replace")
-        reason = (
-            "the client library is not installed (run npm ci --ignore-scripts)"
-            if "ERR_MODULE_NOT_FOUND" in output
-            else ""
-        )
-        for line in output.splitlines():
-            if line.startswith("SDK check failed: "):
-                reason = line.removeprefix("SDK check failed: ").strip()
-        reason = re.sub(r"[^A-Za-z0-9 ,.'()_-]", "", reason)[:70].strip(" .")
-        raise ProvisionError(error + (" Reason: " + reason + "." if reason else ""))
+        raise ProvisionError(error + " Reason: " + probe_reason(answer) + ".")
     return answer.stdout
+
+
+def safe_reason(text):
+    """One line fit to show a project member: no URL query, no long token-like
+    words, only plain characters."""
+    text = re.sub(r"\?\S*", "", text)
+    text = " ".join(w for w in text.split() if len(w) <= 32)
+    return re.sub(r"[^A-Za-z0-9 ,.:'()_-]", "", text)[:160].strip(" .:")
+
+
+def probe_reason(answer):
+    output = answer.stderr.decode(errors="replace")
+    if "ERR_MODULE_NOT_FOUND" in output:
+        return "the client library is not installed (run npm ci --ignore-scripts)"
+    for line in output.splitlines():
+        if line.startswith("SDK check failed: "):
+            return safe_reason(line.removeprefix("SDK check failed: ")) or "unknown"
+    if answer.returncode < 0:
+        return "the check was stopped by signal %d" % -answer.returncode
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    errors = [line for line in lines if re.match(r"^[A-Za-z]*(Error|Exception)\b", line)]
+    said = safe_reason((errors or lines or [""])[-1])
+    return said or "the check ended with code %d and said nothing" % answer.returncode
 
 
 def prepare_template(root, local=None):
