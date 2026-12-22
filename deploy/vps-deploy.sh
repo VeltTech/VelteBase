@@ -98,7 +98,7 @@ else
   fi
   pm2 save >/dev/null
   for i in $(seq 1 60); do
-    code="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $VELTE_DOMAIN" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $VELTE_DOMAIN" "http://127.0.0.1:$PORT/sign-in" || true)"
+    code="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $VELTE_DOMAIN" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $VELTE_DOMAIN" "http://127.0.0.1:$PORT/" || true)"
     [ "$code" = "200" ] && break
     sleep 2
   done
