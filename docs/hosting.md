@@ -146,7 +146,8 @@ recreated. Data, keys and passwords are untouched.
 - **Studio answers this computer only.** Any request that came through a
   proxy (it carries `X-Forwarded-For` or `Forwarded`) gets 404 on Studio's
   pages and on `/velte-open`. Open Studio from the console on this computer as
-  before.
+  before, or through the domain as described under "Studio through the
+  domain".
 - **Studio cannot be framed by another site** (`X-Frame-Options: SAMEORIGIN`,
   `frame-ancestors 'self'`), and a change sent to Studio from another site's
   page is refused (403), so a page elsewhere cannot use a remembered Studio
@@ -168,6 +169,29 @@ recreated. Data, keys and passwords are untouched.
   (`https://**`), a wildcard top-level name (`https://app.*`), or one with a
   user name or a `javascript:`/`data:` scheme is refused.
 - The sample bucket `pilot-files` takes files of up to 5 MB.
+
+### Studio through the domain
+
+On a server set up by `deploy/vps-deploy.sh` with both settings, Studio opens
+from the console at `https://<ref>-studio.<the rest of the project address>`,
+an address of its own beside the project's. It is never on the project's own
+address, which serves uploaded files and Edge Functions to anyone.
+
+- The console gives the browser a ticket that works once, within a minute,
+  and never Studio's password (`velte/studiogate.py`).
+- nginx sends that ticket to the console, which answers with a Studio sign-in
+  cookie for that address only (`__Host-`, Secure, HttpOnly, SameSite=Lax).
+- Before every Studio request nginx asks the console whether the cookie still
+  holds: for workspace owners, while the console sign-in it came from holds.
+  Signing out of the console ends it within 10 seconds. Only then does nginx
+  add Studio's own sign-in and pass the request on.
+- Only nginx can ask: the console checks a key kept in the state folder
+  (`studio-gate.key`) and in root's nginx file, and the console's own site
+  does not pass `/studio-gate/`.
+- Studio sign-ins are kept in memory: after a console restart, open Studio
+  from the console again.
+
+On this computer, or without the settings, Studio opens as before.
 
 ### An example proxy for projects (Caddy)
 

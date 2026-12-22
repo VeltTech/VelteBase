@@ -197,14 +197,33 @@ if ! sudo test -d "/etc/letsencrypt/live/$VELTE_DOMAIN"; then
   sudo certbot --nginx -d "$VELTE_DOMAIN" --non-interactive --agree-tos \
     --register-unsafely-without-email --redirect
 fi
+# Only nginx asks the console about Studio sign-ins, at each project's own
+# address. The console checks a key too; this keeps the path off its domain.
+if ! sudo grep -q "studio-gate" "$SITE"; then
+  sudo cp "$SITE" /tmp/velte-site.before
+  sudo sed -i 's|^    location / {|    location /studio-gate/ {\n        return 404;\n    }\n\n    location / {|' "$SITE"
+  if sudo nginx -t 2>/dev/null; then
+    sudo systemctl reload nginx
+    echo "console site no longer passes /studio-gate/"
+  else
+    sudo cp /tmp/velte-site.before "$SITE"
+    echo "::warning::could not add the /studio-gate/ block to $SITE"
+  fi
+fi
 sudo nginx -t 2>&1 | tail -1
 done_
 
 step "Project addresses"
 UNIT=/etc/systemd/system/velte-project-sites
 if [ -n "$VELTE_PROJECT_URL" ]; then
+  # Project and Studio names are long; nginx's default name table is not.
+  if ! sudo nginx -T 2>/dev/null | grep -qE "^[[:space:]]*server_names_hash_bucket_size"; then
+    echo "server_names_hash_bucket_size 128;" | sudo tee /etc/nginx/conf.d/velte-names.conf >/dev/null
+    sudo nginx -t 2>/dev/null || sudo rm -f /etc/nginx/conf.d/velte-names.conf
+  fi
   # Every minute, root keeps one nginx site and certificate per project
-  # (deploy/project_sites.py). Only API paths reach a project's gateway.
+  # (deploy/project_sites.py): API paths for applications, and Studio behind
+  # the console's sign-in.
   WANT_SERVICE="[Unit]
 Description=Velte: one nginx site and certificate per project
 After=network-online.target nginx.service
@@ -213,6 +232,7 @@ After=network-online.target nginx.service
 Type=oneshot
 Environment=VELTE_STATE=$STATE
 Environment=VELTE_PROJECT_URL=$VELTE_PROJECT_URL
+Environment=VELTE_PUBLIC_URL=https://$VELTE_DOMAIN
 ExecStart=$VENV/bin/python $APP/deploy/project_sites.py"
   WANT_TIMER="[Unit]
 Description=Velte: keep project sites current

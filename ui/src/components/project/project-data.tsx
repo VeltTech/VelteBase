@@ -99,6 +99,14 @@ export function ProjectDataProvider({ children }: { children: ReactNode }) {
       );
       return;
     }
+    if (granted.open) {
+      // Through the domain, Studio is at the project's own address, behind
+      // this console's sign-in. The ticket works once, within a minute.
+      const entry = new URL(granted.open);
+      entry.searchParams.set("to", path);
+      window.location.assign(entry.toString());
+      return;
+    }
     if (granted.entry) {
       // The project's gateway takes the sign-in and passes the browser on to
       // Studio at a clean address, so Studio can open right here. Studio's
@@ -107,8 +115,8 @@ export function ProjectDataProvider({ children }: { children: ReactNode }) {
       const entry = new URL(granted.entry, granted.url);
       entry.searchParams.set("to", path);
       entry.searchParams.set("home", window.location.origin);
-      entry.username = granted.username;
-      entry.password = granted.password;
+      entry.username = granted.username ?? "";
+      entry.password = granted.password ?? "";
       window.location.assign(entry.toString());
       return;
     }
@@ -136,8 +144,8 @@ export function ProjectDataProvider({ children }: { children: ReactNode }) {
     // run on an address that holds a sign-in: the browser refuses every
     // request such a page makes, and Studio then reports "no access".
     const key = new URL(STUDIO_SIGN_IN, granted.url);
-    key.username = granted.username;
-    key.password = granted.password;
+    key.username = granted.username ?? "";
+    key.password = granted.password ?? "";
     tab.location.replace(key.toString());
     const started = Date.now();
     const timer = window.setInterval(() => {

@@ -35,6 +35,8 @@ from . import pooling
 from . import apikeys, authdata, branches, notices, recoveryweb, schedule, signin
 from . import agentweb, members
 from . import relink
+from . import studiogate
+from .public import project_template
 from .migration import ImportIssue
 
 # Where AgentX installs Velte's skill from: the folder agentx/velte-project in
@@ -208,6 +210,16 @@ def app_for(store, *, second_required=False, public_address=None):
         if member["second_on"]:
             proof += "|" + (member["second"] or "")
         return hmac.digest(app.secret_key, proof.encode(), "sha256").hex()
+
+    # Studio at each project's public address, behind this console's sign-in
+    # (velte/studiogate.py). Only when the console itself is on a domain.
+    template = project_template() if public_address else None
+    gate = studiogate.Gate(store.root) if template else None
+
+    def studio_address(ref):
+        # Beside the project's own address, never on it: that one serves
+        # uploaded files and Edge Functions (deploy/project_sites.py).
+        return template.replace("{ref}", ref + "-studio")
 
     def body():
         data = request.get_json(silent=True)
@@ -1127,6 +1139,17 @@ def app_for(store, *, second_required=False, public_address=None):
                 409,
                 status["reason"] or "Check the project services before opening Studio.",
             )
+        if gate and request.host.split(":")[0] == public_address.hostname:
+            # Through the domain, Studio opens at the project's own address
+            # with a one-use ticket. Its password stays on the server.
+            ticket = gate.ticket(
+                g.member["id"], sign_in_id(session["sid"]), version(g.member), p["ref"]
+            )
+            return jsonify(
+                url=url(p),
+                entry=None,
+                open=studio_address(p["ref"]) + "/velte-studio/enter?ticket=" + ticket,
+            )
         cfg = project_settings(folder)
         return jsonify(
             url=url(p),
@@ -1137,6 +1160,84 @@ def app_for(store, *, second_required=False, public_address=None):
             # not been updated yet.
             entry=STUDIO_ENTRY if opens_in_place(folder) else None,
         )
+
+    def asked_by_nginx():
+        """The project this question from the server's nginx is about, or a
+        404 for anyone else."""
+        ref = request.headers.get("X-Velte-Project", "")
+        if (
+            not gate
+            or not re.fullmatch(r"[a-z0-9]{20}", ref)
+            or not gate.asked_by_nginx(request.headers.get("X-Velte-Gate"))
+        ):
+            abort(404)
+        return ref
+
+    @app.get("/studio-gate/enter")
+    def studio_enter():
+        ref = asked_by_nginx()
+        token = gate.enter(request.args.get("ticket"), ref)
+        if not token:
+            # Used, too old or for another project: open it from the console.
+            return redirect(public_address.origin + "/project?ref=" + ref, 302)
+        response = redirect(
+            studio_address(ref) + studiogate.safe_path(request.args.get("to")), 302
+        )
+        response.set_cookie(
+            studiogate.COOKIE,
+            token,
+            max_age=studiogate.SESSION_SECONDS,
+            secure=True,
+            httponly=True,
+            samesite="Lax",
+            path="/",
+        )
+        return response
+
+    def studio_sign_in(held, ref):
+        """Studio's own sign-in while the console sign-in behind this one
+        holds, for an owner who can still see the project; else ""."""
+        with store.db.connect() as con:
+            member = (
+                con.execute(select(users).where(users.c.id == held["member"]))
+                .mappings()
+                .first()
+            )
+            row = con.execute(
+                select(console_sessions.c.started, console_sessions.c.ended).where(
+                    console_sessions.c.id == held["sign_in"],
+                    console_sessions.c.member == held["member"],
+                )
+            ).first()
+            p = store.access(con, member, ref) if member else None
+        if (
+            not member
+            or member["role"] != "owner"
+            or (second_required and not member["second_on"])
+            or not secrets.compare_digest(version(member), held["version"])
+            or not row
+            or row.ended is not None
+            or row.started <= time.time() - 3600 * SIGN_IN_HOURS
+            or not p
+        ):
+            return ""
+        cfg = project_settings(directory(store.root, p))
+        return studiogate.basic(cfg["DASHBOARD_USERNAME"], cfg["DASHBOARD_PASSWORD"])
+
+    @app.get("/studio-gate/check")
+    def studio_check():
+        ref = asked_by_nginx()
+        token = request.cookies.get(studiogate.COOKIE)
+        held = gate.find(token, ref)
+        if not held:
+            return "", 401
+        answer = gate.recall(token)
+        if answer is None:
+            answer = studio_sign_in(held, ref)
+            gate.remember(token, answer)
+        if not answer:
+            return "", 401
+        return "", 204, {"X-Velte-Authorization": answer}
 
     @app.post("/api/projects/<ref>/database")
     def database(ref):

@@ -1259,6 +1259,15 @@ export function StudioSignIn({ projectRef }: { projectRef: string }) {
       </ActionButton>
     );
 
+  if (access.username === undefined || access.password === undefined)
+    return (
+      <p className="text-sm text-muted-foreground">
+        Through this address Studio needs no separate sign-in: it opens from
+        the menu with your console sign-in, and its password stays on the
+        server.
+      </p>
+    );
+
   return (
     <>
       <dl className="divide-y">

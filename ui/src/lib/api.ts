@@ -107,10 +107,12 @@ export interface ServiceReport {
 
 export interface StudioAccess {
   url: string;
-  username: string;
-  password: string;
+  username?: string;
+  password?: string;
   /** The gateway path that signs the browser in and redirects to Studio. */
   entry: string | null;
+  /** Through the domain: the project's address with a one-use ticket. */
+  open?: string;
 }
 
 export class ApiError extends Error {
