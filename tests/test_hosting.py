@@ -439,7 +439,7 @@ class StudioStaysLocal(unittest.TestCase):
         self.assertNotIn("$", script)
 
     def test_the_gateway_revision_moved_on(self):
-        self.assertEqual(runtime.GATEWAY_REVISION, "18")
+        self.assertEqual(runtime.GATEWAY_REVISION, "19")
 
 
 class ProjectLimits(unittest.TestCase):

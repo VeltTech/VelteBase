@@ -6,6 +6,19 @@
     "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%233ecf8e'/%3E%3Cpath d='M9.5 9.5 16 23l6.5-13.5' fill='none' stroke='%230b1f16' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E";
   var REF = "VELTE_PROJECT_REF";
 
+  /* Studio introduces itself in the browser's console by the upstream name.
+     This script runs before Studio's own code, so its messages say Velte. */
+  ["log", "info", "warn", "error", "debug"].forEach(function (kind) {
+    var said = console[kind];
+    if (typeof said !== "function") return;
+    console[kind] = function () {
+      var parts = Array.prototype.map.call(arguments, function (part) {
+        return typeof part === "string" ? part.replace(/\bSupabase\b/g, "Velte") : part;
+      });
+      return said.apply(console, parts);
+    };
+  });
+
   /* Where the Velte console lives. It says so when it opens Studio. */
   var home = "";
   try {
