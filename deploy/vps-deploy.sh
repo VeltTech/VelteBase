@@ -5,10 +5,12 @@
 #   VELTE_DOMAIN  the console's public name, such as database.macsak.ca
 #   VELTE_SHA     the commit to deploy
 #   VELTE_REPO    the repository to fetch it from
+#   VELTE_PROJECT_URL  (optional) every project's public address, with {ref}
 # Every step can run again safely. It touches only Velte's own folder, its
 # PM2 entry, Docker, and its own nginx site; other sites are never edited.
 set -euo pipefail
 : "${VELTE_DIR:?}" "${VELTE_DOMAIN:?}" "${VELTE_SHA:?}" "${VELTE_REPO:?}"
+VELTE_PROJECT_URL="${VELTE_PROJECT_URL:-}"
 
 APP="$VELTE_DIR/app"
 STATE="$VELTE_DIR/state"
@@ -105,6 +107,7 @@ cat > "$RUN" <<EOF
 export VELTE_STATE=$STATE
 export VELTE_PUBLIC_URL=https://$VELTE_DOMAIN
 export VELTE_PROXY_HOPS=1
+export VELTE_PROJECT_URL='$VELTE_PROJECT_URL'
 export PYTHONUNBUFFERED=1
 export PATH=$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin
 cd $APP
@@ -195,4 +198,46 @@ if ! sudo test -d "/etc/letsencrypt/live/$VELTE_DOMAIN"; then
     --register-unsafely-without-email --redirect
 fi
 sudo nginx -t 2>&1 | tail -1
+done_
+
+step "Project addresses"
+UNIT=/etc/systemd/system/velte-project-sites
+if [ -n "$VELTE_PROJECT_URL" ]; then
+  # Every minute, root keeps one nginx site and certificate per project
+  # (deploy/project_sites.py). Only API paths reach a project's gateway.
+  WANT_SERVICE="[Unit]
+Description=Velte: one nginx site and certificate per project
+After=network-online.target nginx.service
+
+[Service]
+Type=oneshot
+Environment=VELTE_STATE=$STATE
+Environment=VELTE_PROJECT_URL=$VELTE_PROJECT_URL
+ExecStart=$VENV/bin/python $APP/deploy/project_sites.py"
+  WANT_TIMER="[Unit]
+Description=Velte: keep project sites current
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target"
+  if [ "$(sudo cat $UNIT.service 2>/dev/null || true)" != "$WANT_SERVICE" ] \
+    || [ "$(sudo cat $UNIT.timer 2>/dev/null || true)" != "$WANT_TIMER" ]; then
+    printf '%s\n' "$WANT_SERVICE" | sudo tee $UNIT.service >/dev/null
+    printf '%s\n' "$WANT_TIMER" | sudo tee $UNIT.timer >/dev/null
+    sudo systemctl daemon-reload
+  fi
+  sudo systemctl start velte-project-sites.service || true
+  sudo journalctl -u velte-project-sites.service -n 8 --no-pager -o cat | tail -8
+  sudo systemctl enable --now velte-project-sites.timer >/dev/null 2>&1
+  echo "projects answer at $VELTE_PROJECT_URL"
+elif [ -e $UNIT.timer ]; then
+  sudo systemctl disable --now velte-project-sites.timer >/dev/null 2>&1 || true
+  sudo rm -f $UNIT.service $UNIT.timer /etc/nginx/sites-enabled/velte-projects /etc/nginx/sites-available/velte-projects
+  sudo systemctl daemon-reload
+  sudo nginx -t && sudo systemctl reload nginx
+  echo "project addresses turned off"
+fi
 done_

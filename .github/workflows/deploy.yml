@@ -84,10 +84,11 @@ jobs:
           VELTE_DOMAIN: ${{ vars.VELTE_DOMAIN }}
           VELTE_SHA: ${{ github.sha }}
           VELTE_REPO: https://github.com/${{ github.repository }}.git
+          VELTE_PROJECT_URL: ${{ vars.VELTE_PROJECT_URL }}
         run: |
           set -o pipefail
-          remote="$(printf 'VELTE_DIR=%q VELTE_DOMAIN=%q VELTE_SHA=%q VELTE_REPO=%q bash -s' \
-            "$VELTE_DIR" "$VELTE_DOMAIN" "$VELTE_SHA" "$VELTE_REPO")"
+          remote="$(printf 'VELTE_DIR=%q VELTE_DOMAIN=%q VELTE_SHA=%q VELTE_REPO=%q VELTE_PROJECT_URL=%q bash -s' \
+            "$VELTE_DIR" "$VELTE_DOMAIN" "$VELTE_SHA" "$VELTE_REPO" "$VELTE_PROJECT_URL")"
           ssh -i ~/.ssh/deploy_key -p "${SSH_PORT:-22}" \
             -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=30 \
             "$SSH_USER@$HOST" "$remote" < deploy/vps-deploy.sh | tee deploy.log
