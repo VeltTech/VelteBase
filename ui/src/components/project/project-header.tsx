@@ -283,9 +283,18 @@ export function ProjectHeader() {
         <span className="crumb-separator" aria-hidden>
           /
         </span>
-        <span className="env-tag" title="This project runs on this computer">
-          Local
-        </span>
+        {project?.connection?.url.startsWith("https://") ? (
+          <span
+            className="env-tag"
+            title="Applications reach this project at its public address"
+          >
+            Public
+          </span>
+        ) : (
+          <span className="env-tag" title="This project runs on this computer">
+            Local
+          </span>
+        )}
       </span>
       {project?.connection && (
         <button className="header-connect" onClick={() => setConnecting(true)}>

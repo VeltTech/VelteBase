@@ -56,6 +56,9 @@ class ProjectSites(unittest.TestCase):
         self.assertIn("proxy_set_header X-Velte-Gate %s;" % GATE[0], text)
         self.assertIn("proxy_set_header X-Velte-Project %s;" % RA, text)
         self.assertIn("location = /velte-studio/check {\n        internal;", text)
+        icons = text[text.index("location ~ ^/(favicon"):]
+        icons = icons[:icons.index("}")]
+        self.assertNotIn("auth_request", icons)
         self.assertIn("proxy_set_header Authorization $velte_studio;", text)
         self.assertEqual(text.count("map $http_origin $velte_origin {"), 1)
         self.assertIn("proxy_set_header Origin $velte_origin;", text)

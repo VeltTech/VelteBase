@@ -567,8 +567,18 @@ export function Shell({ children }: { children: ReactNode }) {
                 Connect to {project.name}
               </DialogTitle>
               <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-                <span className="local-chip">Local only</span>
-                These addresses work on the computer running Velte.
+                {project.connection?.url.startsWith("https://") ? (
+                  <>
+                    <span className="local-chip">Public</span>
+                    Applications reach the project address from anywhere. The
+                    database ports work on the server only.
+                  </>
+                ) : (
+                  <>
+                    <span className="local-chip">Local only</span>
+                    These addresses work on the computer running Velte.
+                  </>
+                )}
               </DialogDescription>
             </DialogHeader>
             <ConnectDetails

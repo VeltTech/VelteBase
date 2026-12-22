@@ -45,7 +45,9 @@ import {
   type ImportAddress,
 } from "@/lib/import-address";
 
-type Launcher = { python: string; script: string };
+/** Where Velte's command line is on this computer. Absent when the console
+ *  names nothing on its disk, and then only the browser import is offered. */
+type Launcher = { python?: string; script?: string };
 
 const quoted = (text: string) => "'" + text.replaceAll("'", "''") + "'";
 
@@ -375,7 +377,7 @@ export function ImportData({ project }: { project: Project }) {
   }
 
   const command =
-    launcher && ready
+    launcher?.python && launcher.script && ready
       ? "& " + quoted(launcher.python) + " " + quoted(launcher.script) + " "
       : "";
   const database =

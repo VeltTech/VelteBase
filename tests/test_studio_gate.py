@@ -154,7 +154,9 @@ class StudioGate(unittest.TestCase):
         studio, _ = self.enter(self.ticket(client, headers)["open"])
         self.assertEqual(self.check(studio).status_code, 204)
         client.post("/api/logout", json={}, headers=headers, base_url=BACKEND)
-        with patch.object(studiogate, "REMEMBER_SECONDS", 0):
+        # Within 10 seconds the last answer may still be remembered.
+        later = studiogate.clock() + studiogate.REMEMBER_SECONDS + 1
+        with patch.object(studiogate, "clock", lambda: later):
             self.assertEqual(self.check(studio).status_code, 401)
 
     def test_no_cookie_no_studio(self):

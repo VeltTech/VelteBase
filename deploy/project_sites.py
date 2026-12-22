@@ -162,6 +162,12 @@ def studio_locations(name, port, ref, key, console):
         '        proxy_set_header Content-Length "";\n'
         + ask
         + "    }\n"
+        # Browsers fetch the icon and the manifest without the sign-in
+        # cookie. The gateway answers both itself; they never reach Studio.
+        "    location ~ ^/(favicon\\.ico|favicon/manifest\\.json)$ {\n"
+        f"        proxy_pass http://127.0.0.1:{port};\n"
+        "        proxy_set_header Host $host;\n"
+        "    }\n"
         "    location @velte_sign_in {\n"
         f"        return 302 {console}/project?ref={ref};\n"
         "    }\n"

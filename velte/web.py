@@ -216,6 +216,9 @@ def app_for(store, *, second_required=False, public_address=None):
     template = project_template() if public_address else None
     gate = studiogate.Gate(store.root) if template else None
 
+    # Where the projects run, as the screens say it.
+    region = "This server" if public_address else REGION
+
     def studio_address(ref):
         # Beside the project's own address, never on it: that one serves
         # uploaded files and Edge Functions (deploy/project_sites.py).
@@ -744,7 +747,7 @@ def app_for(store, *, second_required=False, public_address=None):
             role=g.member["role"],
             organization=org,
             csrf=session["csrf"],
-            region=REGION,
+            region=region,
             second=bool(g.member["second_on"]),
             secondRequired=second_required,
             recoveryCodes=second.recovery_left(g.member["recovery"])
@@ -829,7 +832,7 @@ def app_for(store, *, second_required=False, public_address=None):
             state=p["state"],
             step=p["step"],
             created=p["created"],
-            region=REGION,
+            region=region,
             parent=p["parent_ref"],
             branch=p["branch"],
         )
