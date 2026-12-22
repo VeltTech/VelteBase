@@ -533,7 +533,7 @@ def name_who_asks(services, gateway="kong"):
 
 # Raised whenever the gateway's own configuration changes, so Docker recreates
 # it for projects made by an earlier version.
-GATEWAY_REVISION = "17"
+GATEWAY_REVISION = "18"
 # The first revision whose gateway has the sign-in route below.
 ENTRY_SINCE = 2
 STUDIO_ENTRY = "/velte-open"
@@ -566,6 +566,14 @@ ENTRY_ROUTE = """\
               local to = kong.request.get_query_arg("to")
               if type(to) ~= "string" or to:sub(1, 1) ~= "/" or to:byte(2) == 47 or to:byte(2) == 92 or to:find("[%c%s]") then
                 to = "/project/default"
+              end
+              -- The browser arrives with the sign-in in the address. Chrome
+              -- and Edge keep it under a page reached by a relative redirect
+              -- (and then refuse every request Studio makes), so name the page
+              -- in full: this computer's own address, never any other.
+              local host = kong.request.get_header("host")
+              if type(host) == "string" and (host:match("^127%.0%.0%.1:%d+$") or host:match("^localhost:%d+$")) then
+                to = "http://" .. host .. to
               end
               local headers = {
                 ["Location"] = to,

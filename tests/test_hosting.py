@@ -426,9 +426,12 @@ class StudioStaysLocal(unittest.TestCase):
         self.assertIn("X-Frame-Options", plugin)
         self.assertNotIn('get_header("accept")', plugin)
 
-    def test_the_entry_sends_the_browser_on_by_path_and_remembers_only_a_local_console(self):
+    def test_the_entry_sends_the_browser_on_to_this_computer_only_and_remembers_only_a_local_console(self):
         self.assertIn('["Location"] = to,', self.entry)
-        self.assertNotIn('"http://" .. host .. to', self.entry)
+        # A full address, so the browser drops the sign-in it arrived with,
+        # but only ever this computer's own: any other Host keeps the path.
+        self.assertIn('host:match("^127%.0%.0%.1:%d+$") or host:match("^localhost:%d+$")', self.entry)
+        self.assertIn('to = "http://" .. host .. to', self.entry)
         self.assertIn('home:match("^http://127%.0%.0%.1:%d+") == home', self.entry)
         self.assertNotIn("^https?://[%w%.%-]+", self.entry)
         script = (runtime.BASE / "runtime/studio-brand.js").read_text(encoding="utf8")
@@ -436,7 +439,7 @@ class StudioStaysLocal(unittest.TestCase):
         self.assertNotIn("$", script)
 
     def test_the_gateway_revision_moved_on(self):
-        self.assertEqual(runtime.GATEWAY_REVISION, "17")
+        self.assertEqual(runtime.GATEWAY_REVISION, "18")
 
 
 class ProjectLimits(unittest.TestCase):
