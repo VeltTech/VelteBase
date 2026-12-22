@@ -311,7 +311,7 @@ class Jobs(Base):
         self.until(self.status, "done")
         self.db.execute.return_value = [("media",)]
         with (
-            patch.object(m, "Service", side_effect=lambda *settings: settings) as service,
+            patch.object(m, "Service", side_effect=lambda *settings, **more: settings) as service,
             patch.object(m, "copy_bucket", return_value=Outcome(copied=7, size=4096)) as run,
         ):
             self.imports.files(self.project, CLOUD, "ca-central-1", "source-id", "source-secret")

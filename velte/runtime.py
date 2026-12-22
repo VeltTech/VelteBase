@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 from threading import Lock
+from urllib.parse import urlsplit
 
 from filelock import FileLock, Timeout
 from sqlalchemy import func, select
@@ -233,6 +234,17 @@ def url(project):
     """Where this computer reaches the project's gateway. Velte's own work
     (health checks, backups, imports) always uses this address."""
     return "http://127.0.0.1:" + str(ports(project["id"])[0])
+
+
+def storage_host(project, config):
+    """The address a project's file service checks S3 signatures against: the
+    public one it was started with (STORAGE_PUBLIC_URL comes from
+    SUPABASE_PUBLIC_URL), else this computer's. Velte sends its own requests
+    to this computer and signs them for this address."""
+    public = urlsplit(config.get("SUPABASE_PUBLIC_URL") or "")
+    if public.scheme in ("http", "https") and public.netloc:
+        return public.netloc
+    return urlsplit(url(project)).netloc
 
 
 def public_url(project):

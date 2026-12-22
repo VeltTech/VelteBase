@@ -37,6 +37,7 @@ import yaml
 from . import migration, repository, sealing
 from .filecopy import Answer, BLOCK, Service, carriable
 from .runtime import (
+    storage_host,
     GATEWAY_REVISION,
     PIN,
     ProvisionError,
@@ -420,7 +421,7 @@ def file_service(project, config):
             raise BackupIssue("configuration", "The project's file service has no keys of its own.")
     return Service(
         url(project) + "/storage/v1/s3", config["REGION"], config["S3_PROTOCOL_ACCESS_KEY_ID"],
-        config["S3_PROTOCOL_ACCESS_KEY_SECRET"], "project",
+        config["S3_PROTOCOL_ACCESS_KEY_SECRET"], "project", signed_for=storage_host(project, config),
     )
 
 

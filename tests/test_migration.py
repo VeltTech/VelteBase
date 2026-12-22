@@ -239,7 +239,7 @@ class Workflow(TestCase):
         # The two file services it would speak to, and the copy between them.
         self.services = []
 
-        def service(*settings):
+        def service(*settings, **more):
             self.services.append(settings)
             return settings[-1]
 

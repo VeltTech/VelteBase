@@ -107,12 +107,15 @@ def carriable(name):
 class Service:
     """One project's file service, spoken to over S3."""
 
-    def __init__(self, endpoint, region, key_id, secret, label="cloud project"):
+    def __init__(self, endpoint, region, key_id, secret, label="cloud project", signed_for=None):
+        """signed_for: the address the service checks signatures against,
+        when it is not the one the requests are sent to."""
         parts = urlsplit(endpoint)
         # Signed requests go over TLS, or to this computer and nowhere else.
         if parts.scheme != "https" and not (parts.scheme == "http" and parts.hostname == "127.0.0.1"):
             raise ValueError("A file service is reached over https, or on this computer.")
-        self.origin, self.host, self.base = f"{parts.scheme}://{parts.netloc}", parts.netloc, parts.path.rstrip("/")
+        self.origin, self.base = f"{parts.scheme}://{parts.netloc}", parts.path.rstrip("/")
+        self.host = signed_for or parts.netloc
         self.region, self.key_id, self.secret, self.label = region, key_id, secret, label
         self.local = threading.local()
 

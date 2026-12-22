@@ -61,8 +61,11 @@ class Quiet(WSGIRequestHandler):
 class Double:
     """Enough of S3 to hold files, and strict about signatures."""
 
-    def __init__(self, key_id="double-id", secret="double-secret", region="eu-test-1", page=3):
+    def __init__(self, key_id="double-id", secret="double-secret", region="eu-test-1", page=3, public=None):
         self.key_id, self.secret, self.region, self.page = key_id, secret, region, page
+        # Like a project's storage started with STORAGE_PUBLIC_URL: it checks
+        # signatures against that address, wherever the request was sent.
+        self.public = public
         self.buckets, self.seen, self.spoil, self.limit = {}, [], set(), None
         self.server = make_server("127.0.0.1", 0, self.app, threaded=True, request_handler=Quiet)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -90,7 +93,7 @@ class Double:
             return self.fail(400, "XAmzContentSHA256Mismatch")
         when = datetime.datetime.strptime(request.headers["x-amz-date"], "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc)
         expected = f.signed(
-            request.method, request.host, path, parse_qsl(query, keep_blank_values=True),
+            request.method, self.public or request.host, path, parse_qsl(query, keep_blank_values=True),
             {n: request.headers[n] for n in names if n not in ("host", "x-amz-date", "x-amz-content-sha256")},
             claimed, self.region, self.key_id, self.secret, when,
         )["Authorization"]
@@ -127,6 +130,35 @@ class Double:
         if cache:
             answer.headers["Cache-Control"] = cache
         return answer
+
+
+class PublicAddress(TestCase):
+    """A project with a public address checks signatures against it, while
+    Velte sends its own requests to this computer."""
+
+    def test_signed_for_the_public_address_while_sent_here(self):
+        from velte.runtime import storage_host
+
+        public = "abcdefghijabcdefghij.database.example.test"
+        local = Double("local-id", "local-secret", region="stub", public=public)
+        self.addCleanup(local.close)
+        local.buckets["media"] = {"a.txt": (b"a", "text/plain", None)}
+        settings = dict(endpoint=local.endpoint, region="stub", key_id="local-id", secret="local-secret", label="new project")
+        with self.assertRaises(f.Refused) as said:
+            f.Service(**settings).names("media")
+        self.assertIn("did not accept these S3 keys", str(said.exception))
+        project = {"id": 1, "ref": "abcdefghijabcdefghij"}
+        host = storage_host(project, {"SUPABASE_PUBLIC_URL": "https://" + public})
+        self.assertEqual(host, public)
+        self.assertEqual(f.Service(**settings, signed_for=host).names("media"), {"a.txt": 1})
+
+    def test_without_a_public_address_this_computer_is_signed_for(self):
+        from velte.runtime import storage_host, url
+
+        project = {"id": 1, "ref": "abcdefghijabcdefghij"}
+        here = url(project).removeprefix("http://")
+        self.assertEqual(storage_host(project, {"SUPABASE_PUBLIC_URL": url(project)}), here)
+        self.assertEqual(storage_host(project, {}), here)
 
 
 class Copying(TestCase):

@@ -19,7 +19,7 @@ from psycopg import sql
 from sqlalchemy import select
 
 from .filecopy import Refused, Service, copy_bucket
-from .runtime import directory, ports, project_settings, url
+from .runtime import directory, ports, project_settings, storage_host, url
 from .store import events, projects
 
 
@@ -1020,6 +1020,7 @@ def storage_copy(store, project, config, args, operator=None):
         config["S3_PROTOCOL_ACCESS_KEY_ID"],
         config["S3_PROTOCOL_ACCESS_KEY_SECRET"],
         "new project",
+        signed_for=storage_host(project, config),
     )
     kept = "Copies already made are kept. No files were deleted."
     copied = present = size = 0
