@@ -296,7 +296,10 @@ def relations(db, schemas, kinds):
 
 
 def scalar(db, statement, args=None):
-    return db.execute(statement, args).fetchone()[0]
+    """The first value of the first row, or None when there is no row (an
+    extension that is not installed, say), never a crash."""
+    row = db.execute(statement, args).fetchone()
+    return row[0] if row else None
 
 
 def quantity(count, noun):

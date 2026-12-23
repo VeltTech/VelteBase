@@ -548,6 +548,13 @@ class Vault(TestCase):
 class ScheduledJobs(TestCase):
     """pg_dump leaves out pg_cron's jobs. They come along as they ran."""
 
+    def test_a_source_without_pg_cron_is_fine(self):
+        # pg_cron not installed: the question where it lives has no row at all.
+        src = Fake({"e.extname='pg_cron'": []})
+        dst = Fake({})
+        self.assertEqual(m.scheduled_jobs(src, dst, say=lambda *_: None), 0)
+        self.assertEqual(dst.ran, [])
+
     def pair(self, jobs, installed=False):
         src = Fake({
             "e.extname='pg_cron'": [("pg_catalog",)],
