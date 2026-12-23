@@ -551,3 +551,28 @@ class ScheduledJobs(TestCase):
         src, dst = self.pair([])
         self.assertEqual(m.scheduled_jobs(src, dst, say=lambda *_: None), 0)
         self.assertEqual(dst.ran, [])
+
+
+class ServicePolicies(TestCase):
+    """Private Realtime channels are allowed by the app's own policies on
+    realtime.messages. pg_dump leaves them out, as it does Storage's."""
+
+    def test_realtime_and_storage_policies_come_along(self):
+        rule = "(topic = ( SELECT realtime.topic() AS topic))"
+        src = Fake({
+            "FROM pg_trigger": [],
+            "FROM pg_policies": [
+                ("files_read", "storage", "objects", "PERMISSIVE", ["authenticated"], "SELECT", "true", None),
+                ("private_channels", "realtime", "messages", "PERMISSIVE", ["authenticated"], "SELECT", rule, None),
+            ],
+            "FROM pg_publication_tables": [],
+        })
+        dst = Fake({})
+        m.service_rules(src, dst, SimpleNamespace(schemas=["public"]))
+        made = [text for text, _ in dst.ran if text.startswith("CREATE POLICY")]
+        self.assertIn(
+            'CREATE POLICY "private_channels" ON "realtime"."messages" AS PERMISSIVE FOR SELECT TO "authenticated" USING ('
+            + rule + ")",
+            made,
+        )
+        self.assertIn('CREATE POLICY "files_read" ON "storage"."objects" AS PERMISSIVE FOR SELECT TO "authenticated" USING (true)', made)

@@ -585,7 +585,7 @@ def copy_table(src, dst, table):
 
 
 def service_rules(src, dst, plan):
-    """Include app triggers on new signups and user-defined Storage RLS policies."""
+    """Include app triggers on new signups and the app's Storage and Realtime policies."""
     for (ddl,) in src.execute(
         """
         SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t
@@ -598,9 +598,12 @@ def service_rules(src, dst, plan):
         (list(plan.schemas),),
     ):
         dst.execute(ddl)
-    for name, table, mode, roles, command, using, check in src.execute("""
-        SELECT policyname, tablename, permissive, roles::text[], cmd, qual, with_check
-        FROM pg_policies WHERE schemaname='storage' AND tablename IN ('objects','buckets')
+    # Storage's file rules and Realtime's private-channel rules are the app's
+    # own, kept in tables the platform owns, so pg_dump leaves them out.
+    for name, schema, table, mode, roles, command, using, check in src.execute("""
+        SELECT policyname, schemaname, tablename, permissive, roles::text[], cmd, qual, with_check
+        FROM pg_policies WHERE (schemaname='storage' AND tablename IN ('objects','buckets'))
+           OR (schemaname='realtime' AND tablename='messages')
     """):
         who = sql.SQL(", ").join(
             sql.SQL("PUBLIC") if role == "public" else sql.Identifier(role)
@@ -608,7 +611,7 @@ def service_rules(src, dst, plan):
         )
         rule = sql.SQL("CREATE POLICY {} ON {} AS {} FOR {} TO {}").format(
             sql.Identifier(name),
-            sql.Identifier("storage", table),
+            sql.Identifier(schema, table),
             sql.SQL(mode),
             sql.SQL(command),
             who,
