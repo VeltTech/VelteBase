@@ -1,0 +1,101 @@
+# Moving a live app from Supabase cloud to a Velte project
+
+The checklist used to move nexuscorporateshub.com onto Velte. Do every step, in
+this order, for each app.
+
+## Why an app can sign in and then loop
+
+An app usually has two parts that each hold the database address:
+
+| Part | Where the address lives | Changes when |
+|---|---|---|
+| Server (API, server code) | an env file on the server, read at start | you edit the file and restart |
+| Website (the code that runs in the browser) | written into the built files | the website is **built again** |
+
+Next.js writes every `NEXT_PUBLIC_*` value into the website when it is built
+(`next build`). Vite does the same with `VITE_*`, Create React App with
+`REACT_APP_*`, Expo with `EXPO_PUBLIC_*`. Editing env files on the server and
+restarting changes the server part only.
+
+If only the server part moves, people sign in at the cloud project, the server
+asks Velte about that session, Velte rejects it (it did not issue it), the app
+thinks nobody is signed in and sends people to the login page, which sees the
+cloud session and sends them back. The browser reports "redirected you too many
+times". Velte's gateway log shows it: `GET /auth/v1/user 403` and no
+`POST /auth/v1/token`.
+
+## 1. Bring the data over
+
+In Velte: **Import data** for the project, then **Copy the files** for Storage.
+Check the users arrived: Velte's Authentication > Users, or
+`select count(*) from auth.users;`. Passwords and multi-factor settings come
+with them, so people keep their sign-in.
+
+## 2. Set the project's sign-in addresses
+
+In Velte, Authentication > **URL Configuration**:
+
+- **Site URL**: the app's address, for example `https://nexuscorporateshub.com`.
+- **Redirect URLs**: `https://nexuscorporateshub.com/**` (and any other address
+  the app sends people back to).
+
+Without these, links in reset-password, invite and confirmation emails go to the
+Velte address instead of the app.
+
+Authentication > **Emails**: give the project a real mail server (SMTP). A new
+project sends to Velte's test mailbox, so no real email leaves.
+
+## 3. Edge Functions and scheduled jobs
+
+Deploy each of the app's functions to the Velte project (Edge Functions page or
+the CLI against the project's address). Jobs or triggers that call functions by
+the cloud address must be changed to the Velte address.
+
+## 4. Find every place the app holds the address
+
+Search the app's code and deploy workflow for `SUPABASE_URL`, `supabase.co`,
+`PUBLISHABLE_KEY`, `ANON_KEY` and `SECRET_KEY`/`SERVICE_ROLE`. For each, note
+whether it is a **server** value (env file) or a **build** value
+(`NEXT_PUBLIC_*` and the like). In a GitHub-deployed app both usually come from
+the repository's environment variables and secrets.
+
+Values from Velte (Connect dialog, or `manage.py connection` on the server):
+
+| App setting | Velte value |
+|---|---|
+| `SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_URL` | `https://<ref>.database.macsak.ca` |
+| publishable / anon key | the project's publishable key |
+| secret / service-role key | the project's secret key (server only, never a build value) |
+| database URL (if the app uses one) | from the Connect dialog |
+
+## 5. Change the server values, then rebuild the website
+
+1. Server env file: the address, publishable key and secret key.
+2. Build the website again with the `NEXT_PUBLIC_*` (or `VITE_*` ...) values set
+   to Velte's address and publishable key.
+3. Put the new build in place and restart both parts.
+
+For a GitHub-deployed app the clean way is: change the repository's
+environment variables/secrets (step 4), then run the deploy. The deploy then
+writes the env file and builds the website with the same values, and the next
+push does not put the cloud values back.
+
+Check the deploy workflow for steps that still talk to the cloud project
+(`supabase db push`, `supabase functions deploy`, `--project-ref`): they keep
+changing the cloud project, not Velte, until they are changed or skipped.
+
+## 6. Check it
+
+- Open the site's JavaScript in the browser (DevTools > Sources, or search a
+  file under `/_next/static/`): it must contain the Velte address and no
+  `supabase.co`.
+- DevTools > Network while signing in: the request is
+  `POST https://<ref>.database.macsak.ca/auth/v1/token`.
+- Velte's gateway log for the project: `POST /auth/v1/token 200`, then
+  `GET /auth/v1/user 200` from the server part.
+- Click through the pages that read data, upload a file, and trigger an email.
+
+## Going back
+
+Keep the previous build. Putting it back, with the old env file, returns the app
+to the cloud project at once.
