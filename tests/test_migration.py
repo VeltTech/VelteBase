@@ -467,44 +467,76 @@ class DefaultPrivileges(TestCase):
 
 
 class Vault(TestCase):
-    """Functions read keys from the vault. The keys come along by name, and
-    one that is the cloud project's address points here instead."""
+    """Apps read secrets back by the id they keep in their own rows, and
+    functions read keys by name. Every secret comes along with its id; one
+    that is the cloud project's address points here instead."""
 
     CLOUD = "https://abcdefghijklmnopqrst.supabase.co"
     HERE = "https://ref.database.example.test"
+    CARD = "00000000-0000-4000-8000-000000000001"
+    KEY = "00000000-0000-4000-8000-000000000002"
+    URL = "00000000-0000-4000-8000-000000000003"
 
-    def pair(self, rows, present=()):
+    def pair(self, rows, present=(), reads_back=True):
         src = Fake({"to_regclass('vault.decrypted_secrets')": [(True,)], "FROM vault.decrypted_secrets": rows})
-        dst = Fake({"to_regprocedure('vault.create_secret": [(True,)], "FROM vault.secrets": [(n,) for n in present]})
+        dst = Fake({
+            "_crypto_aead_det_encrypt' AND": [(True,)],
+            "SELECT id, name FROM vault.secrets": list(present),
+            "decrypted_secret = %s": [(reads_back,)],
+        })
         return src, dst
 
-    def test_named_secrets_are_copied_and_the_address_moved(self):
+    def test_every_secret_comes_with_its_id(self):
         src, dst = self.pair([
-            ("project_url", "where jobs call", self.CLOUD + "/"),
-            ("hmac_key", None, "test-only-value"),
-            (None, None, "nameless"),
+            (self.URL, "project_url", "where jobs call", self.CLOUD + "/"),
+            (self.KEY, "hmac_key", None, "test-only-value"),
+            (self.CARD, None, "", "GHA-000000000-0"),
         ])
         said = []
         copied = m.vault_secrets(src, dst, (self.CLOUD, self.HERE), say=said.append)
-        self.assertEqual(copied, 2)
+        self.assertEqual(copied, 3)
+        insert = "INSERT INTO vault.secrets (id, name, description, secret) VALUES (%s, %s, %s, %s)"
+        update = m.ENCRYPT
         self.assertEqual(
             dst.ran,
             [
-                ("SELECT vault.create_secret(%s, %s, %s)", (self.HERE, "project_url", "where jobs call")),
-                ("SELECT vault.create_secret(%s, %s, %s)", ("test-only-value", "hmac_key", "")),
+                (insert, (self.URL, "project_url", "where jobs call", self.HERE)),
+                (update, (self.HERE, self.URL)),
+                (insert, (self.KEY, "hmac_key", "", "test-only-value")),
+                (update, ("test-only-value", self.KEY)),
+                (insert, (self.CARD, None, "", "GHA-000000000-0")),
+                (update, ("GHA-000000000-0", self.CARD)),
             ],
         )
         log = " ".join(said)
         self.assertIn("'project_url'", log)
-        self.assertIn("1 unnamed vault secret", log)
+        self.assertIn("1 of them unnamed", log)
         self.assertNotIn("test-only-value", log)
+        self.assertNotIn("GHA-", log)
 
     def test_a_secret_already_here_stops_the_copy(self):
-        src, dst = self.pair([("hmac_key", None, "test-only-value")], present=("hmac_key",))
+        for present in [(("ffffffff-0000-4000-8000-000000000000", "hmac_key"),), ((self.CARD, None),)]:
+            with self.subTest(present=present):
+                src, dst = self.pair(
+                    [(self.KEY, "hmac_key", None, "test-only-value"), (self.CARD, None, "", "GHA-000000000-0")],
+                    present=present,
+                )
+                with self.assertRaises(m.ImportIssue) as stop:
+                    m.vault_secrets(src, dst, say=lambda *_: None)
+                self.assertNotIn("test-only-value", str(stop.exception))
+                self.assertNotIn("GHA-", str(stop.exception))
+                self.assertEqual(dst.ran, [])
+
+    def test_a_value_that_does_not_read_back_stops_the_copy(self):
+        src, dst = self.pair([(self.CARD, None, "", "GHA-000000000-0")], reads_back=False)
         with self.assertRaises(m.ImportIssue) as stop:
             m.vault_secrets(src, dst, say=lambda *_: None)
-        self.assertNotIn("test-only-value", str(stop.exception))
-        self.assertEqual(dst.ran, [])
+        self.assertNotIn("GHA-", str(stop.exception))
+
+    def test_the_vault_is_written_as_the_administrator(self):
+        address = {"user": "postgres.abc123", "host": "127.0.0.1", "password": "test-only"}
+        self.assertEqual(m.administrator(address)["user"], "supabase_admin.abc123")
+        self.assertEqual(address["user"], "postgres.abc123")
 
     def test_a_source_without_a_vault_is_fine(self):
         src = Fake({"to_regclass('vault.decrypted_secrets')": [(False,)]})

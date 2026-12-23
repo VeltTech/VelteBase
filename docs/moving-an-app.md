@@ -60,7 +60,12 @@ checked by hand in the Velte project:
 - **Vault secrets.** Functions that read a key with `vault.decrypted_secrets`
   stop with an error when the key is missing. Add each named secret in Studio,
   Vault, with the same name. A secret holding the cloud project's address gets
-  the Velte project's address.
+  the Velte project's address. **Unnamed secrets** are values the app saved
+  itself (card, account or tax numbers) and finds by the id in its own rows.
+  They cannot be re-added by hand with the same id: save each value again
+  through the app, or import into a fresh project, which now keeps the ids.
+  To list the rows pointing at a missing secret, look for columns ending in
+  `secret_id` whose value has no row in `vault.secrets`.
 - **Scheduled jobs (pg_cron).** Turn on `pg_cron` and schedule the same jobs
   (`select jobname, schedule, command, active from cron.job` on the cloud).
 - **Function bodies written on Windows** lost their CR characters. This changes
@@ -83,8 +88,8 @@ project sends to Velte's test mailbox, so no real email leaves.
 ## 3. Edge Functions and scheduled jobs
 
 Deploy each of the app's functions to the Velte project (Edge Functions page or
-the CLI against the project's address). The import copies pg_cron jobs and vault
-secrets, and points a secret that holds the cloud address at the Velte project.
+the CLI against the project's address). The import copies pg_cron jobs and every vault
+secret with its id, named or not, and points a secret that holds the cloud address at the Velte project.
 Jobs, triggers or functions that write the cloud address into their own text
 must be changed to the Velte address by hand.
 

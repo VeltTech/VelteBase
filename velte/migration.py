@@ -813,24 +813,43 @@ def match_default_privileges(db, wanted, schemas):
     return len(taken) + len(given)
 
 
+# What vault.create_secret does after storing a value: encrypt it in place,
+# bound to the row's id, with the vault's own key and the row's nonce.
+ENCRYPT = (
+    "UPDATE vault.secrets s SET secret = encode(vault._crypto_aead_det_encrypt("
+    "message := convert_to(%s, 'utf8'), additional := convert_to(s.id::text, 'utf8'),"
+    " key_id := 0, context := 'pgsodium'::bytea, nonce := s.nonce), 'base64') WHERE s.id = %s"
+)
+
+
 def vault_secrets(src, dst, moved=None, say=print):
-    """Copy the source's named vault secrets, so a function that reads a key
-    from the vault works the same here. A value that is just the source
-    project's address becomes this project's, so a job that calls the
-    project calls this one. Names are said; values never are.
-    Returns how many were copied."""
+    """Copy every secret in the source's vault, named or not, with the id it
+    has there. Apps keep a secret's id in their own rows (a card number, an
+    account number) and read the value back by that id; functions read keys
+    by name. vault.create_secret cannot keep an id, so this takes its two
+    steps itself (store, then encrypt in place bound to the id) and reads
+    each value back through the vault's own view; `dst` must be able to
+    write the vault's table: the database's administrator. A value
+    that is just the source project's address becomes this project's, so a
+    job that calls the project calls this one. Names are said; values never
+    are. Returns how many were copied."""
     readable = (
         "SELECT CASE WHEN to_regclass('vault.decrypted_secrets') IS NULL THEN false"
         " ELSE has_table_privilege(to_regclass('vault.decrypted_secrets'), 'SELECT') END"
     )
     writable = (
-        "SELECT CASE WHEN to_regprocedure('vault.create_secret(text,text,text,uuid)') IS NULL THEN false"
-        " ELSE has_function_privilege(to_regprocedure('vault.create_secret(text,text,text,uuid)'), 'EXECUTE') END"
+        "SELECT CASE WHEN to_regclass('vault.secrets') IS NULL"
+        " OR to_regclass('vault.decrypted_secrets') IS NULL"
+        " OR NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = '_crypto_aead_det_encrypt'"
+        " AND pronamespace = 'vault'::regnamespace) THEN false"
+        " ELSE has_table_privilege(to_regclass('vault.secrets'), 'INSERT')"
+        " AND has_table_privilege(to_regclass('vault.secrets'), 'UPDATE') END"
     )
     if not scalar(src, readable):
         return 0
     rows = src.execute(
-        "SELECT name, description, decrypted_secret FROM vault.decrypted_secrets ORDER BY name"
+        "SELECT id, name, description, decrypted_secret FROM vault.decrypted_secrets"
+        " ORDER BY name NULLS LAST, id"
     ).fetchall()
     if not rows:
         return 0
@@ -838,35 +857,50 @@ def vault_secrets(src, dst, moved=None, say=print):
         raise ImportIssue(
             "The source keeps secrets in its vault and this project's vault cannot take them. No changes made."
         )
-    present = {name for (name,) in dst.execute("SELECT name FROM vault.secrets WHERE name IS NOT NULL")}
+    here = dst.execute("SELECT id, name FROM vault.secrets").fetchall()
+    ids = {str(key) for key, _ in here}
+    names = {name for _, name in here if name is not None}
+    for key, name, _, value in rows:
+        if value is not None and (str(key) in ids or name in names):
+            raise ImportIssue(
+                f"The vault secret {ascii(name) if name else str(key)} is already here. Use a fresh project."
+            )
     copied, unnamed, unreadable, pointed = 0, 0, [], []
     old, new = (moved or (None, None))
-    for name, description, value in rows:
-        if name is None:
-            unnamed += 1
-            continue
+    for key, name, description, value in rows:
         if value is None:
-            unreadable.append(name)
+            unreadable.append(ascii(name) if name else "an unnamed one")
             continue
-        if name in present:
-            raise ImportIssue(
-                f"The vault secret {ascii(name)} is already set here. Use a fresh project."
-            )
         if old and new and value.strip().rstrip("/") == old:
             value = new
-            pointed.append(name)
+            pointed.append(ascii(name) if name else str(key))
         dst.execute(
-            "SELECT vault.create_secret(%s, %s, %s)", (value, name, description or "")
+            "INSERT INTO vault.secrets (id, name, description, secret) VALUES (%s, %s, %s, %s)",
+            (key, name, description or "", value),
         )
+        dst.execute(ENCRYPT, (value, key))
+        if not scalar(dst, "SELECT decrypted_secret = %s FROM vault.decrypted_secrets WHERE id = %s", (value, key)):
+            raise ImportIssue(
+                "A vault secret did not read back the same here. Use a fresh project."
+            )
         copied += 1
-    say(f"Copied {quantity(copied, 'vault secret')}")
+        unnamed += name is None
+    say(
+        f"Copied {quantity(copied, 'vault secret')} with their ids"
+        + (f", {unnamed:,} of them unnamed" if unnamed else "")
+    )
     if pointed:
-        say("Pointed at this project instead of the cloud: " + ", ".join(ascii(n) for n in pointed))
-    if unnamed:
-        say(f"Left out {quantity(unnamed, 'unnamed vault secret')}: name them in the source to bring them.")
+        say("Pointed at this project instead of the cloud: " + ", ".join(pointed))
     if unreadable:
-        say("Left out vault secrets the source could not decrypt: " + ", ".join(ascii(n) for n in unreadable))
+        say("Left out vault secrets the source could not decrypt: " + ", ".join(unreadable))
     return copied
+
+
+def administrator(address):
+    """The destination's address as the database's own administrator, who
+    alone may write the vault's table with a chosen id."""
+    tenant = address["user"].split(".", 1)[1]
+    return address | {"user": "supabase_admin." + tenant}
 
 
 def scheduled_jobs(src, dst, say=print):
@@ -1000,7 +1034,8 @@ def restore(src, dst, plan, address, say=print, progress=quiet_progress, moved=N
             "Default privileges differ. Review the source and local roles before retrying."
         )
     service_rules(src, dst, plan)
-    vault_secrets(src, dst, moved, say=say)
+    with psycopg.connect(**administrator(address)) as vault:
+        vault_secrets(src, vault, moved, say=say)
     scheduled_jobs(src, dst, say=say)
     progress("verify", 0, len(expected))
     for checked, (table, count) in enumerate(expected.items(), 1):
