@@ -243,7 +243,13 @@ def schema_dump(address, snapshot, schemas, section, binary):
         raise ImportIssue(
             "Schema export failed. Check the source permissions, snapshot support and pg_dump version."
         )
-    ddl = result.stdout.decode("utf8").replace("\r\n", "\n")
+    ddl = result.stdout.decode("utf8")
+    # pg_dump on Windows writes in text mode: every newline it writes becomes
+    # CR LF, a CR in a function body becoming CR CR LF. Undo just that, seen
+    # in its first line. Elsewhere a CR LF is the source's own and is kept.
+    first = ddl.find("\n")
+    if first > 0 and ddl[first - 1] == "\r":
+        ddl = ddl.replace("\r\n", "\n")
     # pg_dump adds a psql-only wrapper. Execute SQL through the database driver
     # so no local psql commands can run. Public already exists in a new project.
     # Match only dump headers, not a matching line inside a function body.
@@ -512,7 +518,8 @@ def inspect_source(src, dst, say=print):
             + ", ".join(ascii(n) for n in blocked)
             + ". Enable them under Database, Extensions in the new project, then check again."
         )
-    absent = sorted(set(wanted) - set(installed) - {name for name, _ in enable})
+    # pg_cron is turned on later, with the jobs it runs.
+    absent = sorted(set(wanted) - set(installed) - {name for name, _ in enable} - {"pg_cron"})
     if absent:
         say("Cloud extensions absent locally: " + ", ".join(ascii(n) for n in absent))
     # The cloud's services are often newer than the ones a project runs here.
@@ -661,12 +668,56 @@ def api_grants(db, schemas):
     )
 
 
+def column_grants(db, schemas):
+    """What the API roles may do with single columns of a table, for example
+    update a profile's name but nothing else on that row."""
+    return set(
+        db.execute(
+            """
+        SELECT c.oid::regclass::text, a.attname, coalesce(r.rolname, 'PUBLIC'),
+               g.privilege_type, g.is_grantable
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid=a.attrelid
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        CROSS JOIN LATERAL aclexplode(a.attacl) g
+        LEFT JOIN pg_roles r ON r.oid=g.grantee
+        WHERE n.nspname=ANY(%s) AND a.attnum > 0 AND NOT a.attisdropped
+          AND a.attacl IS NOT NULL
+          AND (g.grantee=0 OR r.rolname IN ('anon','authenticated','service_role'))
+    """,
+            (list(schemas),),
+        )
+    )
+
+
+def keep_column_grants(db, before, schemas):
+    """Taking a privilege away from a whole table takes it away from each of
+    its columns too. Put back the column grants that were there before, so a
+    table that lets signed-in people update only some columns still does.
+    Returns how many were put back."""
+    lost = sorted(set(before) - column_grants(db, schemas))
+    for table, column, role, privilege, grantable in lost:
+        # The table name is regclass text rendered by this server with a
+        # fixed search path; the column and role are quoted as identifiers.
+        db.execute(
+            sql.SQL("GRANT {} ({}) ON TABLE {} TO {}{}").format(
+                sql.SQL(privilege),
+                sql.Identifier(column),
+                sql.SQL(table),
+                sql.SQL("PUBLIC") if role == "PUBLIC" else sql.Identifier(role),
+                sql.SQL(" WITH GRANT OPTION" if grantable else ""),
+            )
+        )
+    return len(lost)
+
+
 def match_grants(src, dst, schemas):
     # A fresh local stack may grant all new public tables to anon by default.
     # A restricted source with a null ACL produces no REVOKE in pg_dump.
     # Only remove extra destination privileges. Never invent missing grants.
     wanted = api_grants(src, schemas)
     actual = api_grants(dst, schemas)
+    columns = column_grants(dst, schemas)
     for kind, name, role, privilege, grantable in sorted(actual - wanted):
         option = (
             "GRANT OPTION FOR "
@@ -684,17 +735,191 @@ def match_grants(src, dst, schemas):
                 sql.SQL("PUBLIC") if role == "PUBLIC" else sql.Identifier(role),
             )
         )
+    # The restored column grants are the source's own: pg_restore wrote them.
+    keep_column_grants(dst, columns, schemas)
     if actual != wanted and api_grants(dst, schemas) != wanted:
         raise ImportIssue(
             "Application grants differ. Review the source and local roles before retrying."
         )
 
 
+# The kinds of object ALTER DEFAULT PRIVILEGES names, and the privileges it
+# may give. Anything else read back is refused rather than written into SQL.
+DEFAULT_KINDS = {"r": "TABLES", "S": "SEQUENCES", "f": "FUNCTIONS", "T": "TYPES"}
+DEFAULT_RIGHTS = frozenset(
+    "SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER MAINTAIN USAGE EXECUTE".split()
+)
+
+
+def default_privileges(db, schemas):
+    """What the API roles will be given on tables, sequences, functions and
+    types that postgres makes later in the application schemas: the project's
+    ALTER DEFAULT PRIVILEGES. An app's migrations run as postgres. The
+    platform's own supabase_admin defaults are not the app's to change."""
+    return set(
+        db.execute(
+            """
+        SELECT n.nspname, d.defaclobjtype::text, coalesce(g.rolname, 'PUBLIC'),
+               a.privilege_type, a.is_grantable
+        FROM pg_default_acl d
+        JOIN pg_namespace n ON n.oid=d.defaclnamespace
+        JOIN pg_roles r ON r.oid=d.defaclrole
+        CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+        LEFT JOIN pg_roles g ON g.oid=a.grantee
+        WHERE r.rolname='postgres' AND n.nspname=ANY(%s)
+          AND d.defaclobjtype IN ('r','S','f','T')
+          AND (a.grantee=0 OR g.rolname IN ('anon','authenticated','service_role'))
+    """,
+            (list(schemas),),
+        )
+    )
+
+
+def match_default_privileges(db, wanted, schemas):
+    """Give postgres's future objects the same default grants as the source.
+    A new project gives the API roles everything by default, and an export
+    only ever says what to grant, so without this each table a later
+    migration adds would be open to visitors here and closed in the source.
+    Returns how many changes were made."""
+    wanted = {tuple(row) for row in wanted if row[0] in schemas}
+    actual = default_privileges(db, schemas)
+    for row in actual | wanted:
+        if row[1] not in DEFAULT_KINDS or row[3] not in DEFAULT_RIGHTS:
+            raise ImportIssue("Unexpected default privileges. Review the source before retrying.")
+
+    def who(role):
+        return sql.SQL("PUBLIC") if role == "PUBLIC" else sql.Identifier(role)
+
+    taken = sorted(actual - wanted)
+    for schema, kind, role, privilege, grantable in taken:
+        option = "GRANT OPTION FOR " if grantable and (schema, kind, role, privilege, False) in wanted else ""
+        db.execute(
+            sql.SQL("ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA {} REVOKE {}{} ON {} FROM {}").format(
+                sql.Identifier(schema), sql.SQL(option), sql.SQL(privilege),
+                sql.SQL(DEFAULT_KINDS[kind]), who(role),
+            )
+        )
+    given = sorted(wanted - default_privileges(db, schemas))
+    for schema, kind, role, privilege, grantable in given:
+        db.execute(
+            sql.SQL("ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA {} GRANT {} ON {} TO {}{}").format(
+                sql.Identifier(schema), sql.SQL(privilege), sql.SQL(DEFAULT_KINDS[kind]),
+                who(role), sql.SQL(" WITH GRANT OPTION" if grantable else ""),
+            )
+        )
+    return len(taken) + len(given)
+
+
+def vault_secrets(src, dst, moved=None, say=print):
+    """Copy the source's named vault secrets, so a function that reads a key
+    from the vault works the same here. A value that is just the source
+    project's address becomes this project's, so a job that calls the
+    project calls this one. Names are said; values never are.
+    Returns how many were copied."""
+    readable = (
+        "SELECT CASE WHEN to_regclass('vault.decrypted_secrets') IS NULL THEN false"
+        " ELSE has_table_privilege(to_regclass('vault.decrypted_secrets'), 'SELECT') END"
+    )
+    writable = (
+        "SELECT CASE WHEN to_regprocedure('vault.create_secret(text,text,text,uuid)') IS NULL THEN false"
+        " ELSE has_function_privilege(to_regprocedure('vault.create_secret(text,text,text,uuid)'), 'EXECUTE') END"
+    )
+    if not scalar(src, readable):
+        return 0
+    rows = src.execute(
+        "SELECT name, description, decrypted_secret FROM vault.decrypted_secrets ORDER BY name"
+    ).fetchall()
+    if not rows:
+        return 0
+    if not scalar(dst, writable):
+        raise ImportIssue(
+            "The source keeps secrets in its vault and this project's vault cannot take them. No changes made."
+        )
+    present = {name for (name,) in dst.execute("SELECT name FROM vault.secrets WHERE name IS NOT NULL")}
+    copied, unnamed, unreadable, pointed = 0, 0, [], []
+    old, new = (moved or (None, None))
+    for name, description, value in rows:
+        if name is None:
+            unnamed += 1
+            continue
+        if value is None:
+            unreadable.append(name)
+            continue
+        if name in present:
+            raise ImportIssue(
+                f"The vault secret {ascii(name)} is already set here. Use a fresh project."
+            )
+        if old and new and value.strip().rstrip("/") == old:
+            value = new
+            pointed.append(name)
+        dst.execute(
+            "SELECT vault.create_secret(%s, %s, %s)", (value, name, description or "")
+        )
+        copied += 1
+    say(f"Copied {quantity(copied, 'vault secret')}")
+    if pointed:
+        say("Pointed at this project instead of the cloud: " + ", ".join(ascii(n) for n in pointed))
+    if unnamed:
+        say(f"Left out {quantity(unnamed, 'unnamed vault secret')}: name them in the source to bring them.")
+    if unreadable:
+        say("Left out vault secrets the source could not decrypt: " + ", ".join(ascii(n) for n in unreadable))
+    return copied
+
+
+def scheduled_jobs(src, dst, say=print):
+    """Copy the source's pg_cron jobs with their schedules, commands and
+    on or off state, turning pg_cron on here first. pg_dump never carries
+    them, so without this reminders, clean-ups and senders stop on the move.
+    Returns how many were copied."""
+    place = scalar(
+        src,
+        "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid=e.extnamespace"
+        " WHERE e.extname='pg_cron'",
+    )
+    if not place or not scalar(src, "SELECT to_regclass('cron.job') IS NOT NULL"):
+        return 0
+    jobs = src.execute(
+        "SELECT jobname, schedule, command, database, username, active FROM cron.job ORDER BY jobid"
+    ).fetchall()
+    if not jobs:
+        return 0
+    if not scalar(dst, "SELECT EXISTS(SELECT FROM pg_extension WHERE extname='pg_cron')"):
+        if not scalar(dst, "SELECT EXISTS(SELECT FROM pg_available_extensions WHERE name='pg_cron')"):
+            raise ImportIssue(
+                "The source runs scheduled jobs and this project's Postgres has no pg_cron. No changes made."
+            )
+        dst.execute(
+            sql.SQL("CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA {}").format(sql.Identifier(place))
+        )
+        say("Turned on the 'pg_cron' extension")
+    me, here = dst.execute("SELECT current_user, current_database()").fetchone()
+    copied, apart = 0, []
+    for name, schedule, command, database, username, active in jobs:
+        if database != here or username != me:
+            # Another database or role needs a superuser to schedule.
+            apart.append(name or schedule)
+            continue
+        if name:
+            job = scalar(dst, "SELECT cron.schedule(%s, %s, %s)", (name, schedule, command))
+        else:
+            job = scalar(dst, "SELECT cron.schedule(%s, %s)", (schedule, command))
+        if not active:
+            dst.execute("SELECT cron.alter_job(%s, active := false)", (job,))
+        copied += 1
+    say(f"Copied {quantity(copied, 'scheduled job')}")
+    if apart:
+        say(
+            "Left out scheduled jobs that run as another role or database: "
+            + ", ".join(ascii(n) for n in apart)
+        )
+    return copied
+
+
 def quiet_progress(phase, completed=0, total=0, item=None):
     """The terminal and standalone callers already get the text log."""
 
 
-def restore(src, dst, plan, address, say=print, progress=quiet_progress):
+def restore(src, dst, plan, address, say=print, progress=quiet_progress, moved=None):
     """Caller owns both transactions. Any error must roll the destination back."""
     progress("schema")
     binary = client(plan.major)
@@ -765,7 +990,15 @@ def restore(src, dst, plan, address, say=print, progress=quiet_progress):
     dst.execute(after, prepare=False)
     dst.execute("SET LOCAL search_path = pg_catalog")
     match_grants(src, dst, plan.schemas)
+    defaults = default_privileges(src, plan.schemas)
+    match_default_privileges(dst, defaults, plan.schemas)
+    if default_privileges(dst, plan.schemas) != defaults:
+        raise ImportIssue(
+            "Default privileges differ. Review the source and local roles before retrying."
+        )
     service_rules(src, dst, plan)
+    vault_secrets(src, dst, moved, say=say)
+    scheduled_jobs(src, dst, say=say)
     progress("verify", 0, len(expected))
     for checked, (table, count) in enumerate(expected.items(), 1):
         actual = scalar(
@@ -892,7 +1125,13 @@ def run_import(store, args, operator=None):
                         say("Cancelled. No data was written.")
                         return "cancelled"
                     stage = "copying and verifying the database"
-                    count = restore(src, dst, plan, address, say=say, progress=progress)
+                    # A vault secret holding the cloud project's address is
+                    # pointed at this project's public address instead.
+                    here = config.get("SUPABASE_PUBLIC_URL") or config.get("API_EXTERNAL_URL")
+                    moved = (f"https://{args.source}.supabase.co", here.rstrip("/")) if here else None
+                    count = restore(
+                        src, dst, plan, address, say=say, progress=progress, moved=moved
+                    )
                     stage = "committing the verified copy"
                     progress("commit")
                     dst.commit()

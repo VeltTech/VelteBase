@@ -31,6 +31,41 @@ Check the users arrived: Velte's Authentication > Users, or
 `select count(*) from auth.users;`. Passwords and multi-factor settings come
 with them, so people keep their sign-in.
 
+## 1b. Expose the same schemas to the Data API
+
+If the app keeps tables or functions outside `public` (Nexus uses `carriage`,
+`fleet`, `capital`, `industrial` and `payroll`), the Data API must serve those
+schemas, as the cloud project's "Exposed schemas" setting did. The list is in
+the app's `supabase/config.toml` under `[api] schemas`. Without it every call
+into those schemas fails with `PGRST106 Invalid schema` (status 406, which the
+app shows as "Something went wrong").
+
+The Velte setting is `PGRST_DB_SCHEMAS` in the project's `.env`, for example
+`public,graphql_public,carriage,fleet,capital,industrial,payroll`, followed by
+recreating the project's `rest` service.
+
+## 1c. Check what older imports left out
+
+The import now carries all of these. An import made before that fix needs them
+checked by hand in the Velte project:
+
+- **Column-level grants.** Apps often let signed-in users update only some
+  columns (`grant update (full_name, ...) on public.user_profiles to
+  authenticated`). Older imports lost them, and the app then gets `403` on those
+  updates. Compare the migrations with `has_column_privilege(...)` and re-run any
+  missing `grant ... (columns)`.
+- **Default privileges.** The cloud may keep tables a later migration adds closed
+  to `anon` and `authenticated`. A new Velte project opens them by default. Compare
+  `pg_default_acl` for role `postgres` on both sides.
+- **Vault secrets.** Functions that read a key with `vault.decrypted_secrets`
+  stop with an error when the key is missing. Add each named secret in Studio,
+  Vault, with the same name. A secret holding the cloud project's address gets
+  the Velte project's address.
+- **Scheduled jobs (pg_cron).** Turn on `pg_cron` and schedule the same jobs
+  (`select jobname, schedule, command, active from cron.job` on the cloud).
+- **Function bodies written on Windows** lost their CR characters. This changes
+  nothing a function does unless a CR sits inside a text value it returns.
+
 ## 2. Set the project's sign-in addresses
 
 In Velte, Authentication > **URL Configuration**:
@@ -48,8 +83,10 @@ project sends to Velte's test mailbox, so no real email leaves.
 ## 3. Edge Functions and scheduled jobs
 
 Deploy each of the app's functions to the Velte project (Edge Functions page or
-the CLI against the project's address). Jobs or triggers that call functions by
-the cloud address must be changed to the Velte address.
+the CLI against the project's address). The import copies pg_cron jobs and vault
+secrets, and points a secret that holds the cloud address at the Velte project.
+Jobs, triggers or functions that write the cloud address into their own text
+must be changed to the Velte address by hand.
 
 ## 4. Find every place the app holds the address
 

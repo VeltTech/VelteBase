@@ -203,6 +203,7 @@ def make(store, member, parent, name, copy_kind, work, key, reporter=None, *, dr
                 log=store.root / "logs" / ("branch-%s.log" % target["ref"]), structure_only=not data,
             )
             notes["grantsRemoved"] = restore.match_grants(db, expected["grants"], expected["schemas"])
+            notes["defaultsChanged"] = restore.match_defaults(db, expected)
             db.execute("NOTIFY pgrst, 'reload schema'")
             (store.root / "logs" / ("branch-%s.log" % target["ref"])).unlink(missing_ok=True)
             (plain / "database.dump").unlink(missing_ok=True)

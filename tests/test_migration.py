@@ -120,6 +120,28 @@ class Connections(TestCase):
             self.assertEqual(ddl.count('CREATE SCHEMA "public";'), 1)
             self.assertEqual(ddl.count("SET transaction_timeout = 0;"), 1)
 
+    def test_line_endings_inside_definitions_are_kept(self):
+        # A function written on Windows keeps CR LF in its body. pg_dump on
+        # Linux writes it as it is; pg_dump on Windows also turns every newline
+        # it writes into CR LF. Either way the body must come out unchanged.
+        body = "SELECT 1;\r\n"
+        unix = (
+            "--\n-- PostgreSQL database dump\n--\n\n"
+            'CREATE FUNCTION "f"() RETURNS int AS $$' + body + "$$ LANGUAGE sql;\n"
+        ).encode()
+        windows = unix.replace(b"\n", b"\r\n")
+        for label, written in (("Linux", unix), ("Windows", windows)):
+            with self.subTest(label), patch.object(
+                m.subprocess,
+                "run",
+                return_value=SimpleNamespace(returncode=0, stdout=written),
+            ):
+                ddl = m.schema_dump(
+                    m.source_address(CLOUD, POOL), "x", ("public",), "pre-data", "pg_dump"
+                )
+                self.assertIn("$$" + body + "$$", ddl)
+                self.assertEqual(ddl.count("\r"), 1)
+
     def test_cloud_errors_are_redacted(self):
         with patch.object(
             m.subprocess,
@@ -308,3 +330,224 @@ class Workflow(TestCase):
         with self.assertRaisesRegex(m.ImportIssue, "did not accept these S3 keys. Copies already made are kept"):
             self.run_command()
         self.assertNotIn("Storage copied", self.history()[-1])
+
+
+class ColumnGrants(TestCase):
+    """Taking UPDATE away from a whole table takes it from every column too,
+    so a profile table that lets people change only their own name would be
+    closed entirely. What the restore wrote is put back."""
+
+    class Table:
+        def __init__(self, grants):
+            self.grants = set(grants)
+            self.ran = []
+
+        def execute(self, statement, args=None):
+            if isinstance(statement, str) and "pg_attribute" in statement:
+                return list(self.grants)
+            self.ran.append(statement.as_string(None) if hasattr(statement, "as_string") else statement)
+            return []
+
+    def test_lost_column_grants_are_put_back_as_they_were(self):
+        before = {
+            ("public.user_profiles", "full_name", "authenticated", "UPDATE", False),
+            ("public.user_profiles", "last_organization_id", "authenticated", "UPDATE", True),
+        }
+        db = self.Table(set())  # the revoke wiped them
+        self.assertEqual(m.keep_column_grants(db, before, ["public"]), 2)
+        self.assertEqual(
+            db.ran,
+            [
+                'GRANT UPDATE ("full_name") ON TABLE public.user_profiles TO "authenticated"',
+                'GRANT UPDATE ("last_organization_id") ON TABLE public.user_profiles TO "authenticated" WITH GRANT OPTION',
+            ],
+        )
+
+    def test_nothing_is_granted_that_was_not_there(self):
+        kept = ("public.notifications", "read_at", "authenticated", "UPDATE", False)
+        db = self.Table({kept})
+        self.assertEqual(m.keep_column_grants(db, {kept}, ["public"]), 0)
+        self.assertEqual(db.ran, [])
+
+    def test_import_and_restore_both_keep_them(self):
+        import inspect
+        from velte import restore
+
+        self.assertIn("keep_column_grants(dst, columns, schemas)", inspect.getsource(m.match_grants))
+        self.assertIn("migration.keep_column_grants(db, columns, schemas)", inspect.getsource(restore.match_grants))
+
+
+class Fake:
+    """A connection that answers the questions these steps ask by the words
+    in them, and keeps what it was told to run."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.ran = []
+
+    def execute(self, statement, args=None):
+        text = statement.as_string(None) if hasattr(statement, "as_string") else statement
+        for words, answer in self.answers.items():
+            if words in text:
+                value = answer(args) if callable(answer) else answer
+                return _Rows(value)
+        self.ran.append((text, args))
+        return _Rows([])
+
+
+class _Rows(list):
+    def fetchall(self):
+        return list(self)
+
+    def fetchone(self):
+        return self[0] if self else None
+
+
+class DefaultPrivileges(TestCase):
+    """A new project gives the API roles everything postgres makes later.
+    The source may have taken that away; the copy must too."""
+
+    OPEN = {
+        ("public", "r", "anon", "SELECT", False),
+        ("public", "r", "authenticated", "SELECT", False),
+        ("public", "S", "anon", "USAGE", False),
+    }
+
+    def test_what_the_source_took_away_is_taken_away(self):
+        state = set(self.OPEN)
+        db = Fake({"pg_default_acl": lambda args: sorted(state)})
+        changed = m.match_default_privileges(db, set(), ["public"])
+        self.assertEqual(changed, 3)
+        self.assertEqual(
+            [text for text, _ in db.ran],
+            [
+                'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA "public" REVOKE USAGE ON SEQUENCES FROM "anon"',
+                'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA "public" REVOKE SELECT ON TABLES FROM "anon"',
+                'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA "public" REVOKE SELECT ON TABLES FROM "authenticated"',
+            ],
+        )
+
+    def test_what_the_source_gives_is_given(self):
+        wanted = {("public", "f", "service_role", "EXECUTE", True)}
+        db = Fake({"pg_default_acl": []})
+        self.assertEqual(m.match_default_privileges(db, wanted, ["public"]), 1)
+        self.assertEqual(
+            db.ran[0][0],
+            'ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA "public" GRANT EXECUTE ON FUNCTIONS TO "service_role" WITH GRANT OPTION',
+        )
+
+    def test_the_same_changes_nothing(self):
+        db = Fake({"pg_default_acl": sorted(self.OPEN)})
+        self.assertEqual(m.match_default_privileges(db, self.OPEN, ["public"]), 0)
+        self.assertEqual(db.ran, [])
+
+    def test_unexpected_words_are_refused(self):
+        db = Fake({"pg_default_acl": [("public", "r", "anon", "SELECT; DROP", False)]})
+        with self.assertRaises(m.ImportIssue):
+            m.match_default_privileges(db, set(), ["public"])
+        self.assertEqual(db.ran, [])
+
+    def test_import_backup_and_restore_all_carry_them(self):
+        import inspect
+        from velte import backup, branches, restore
+
+        self.assertIn("match_default_privileges(dst, defaults, plan.schemas)", inspect.getsource(m.restore))
+        self.assertIn('found["default_privileges"]', inspect.getsource(backup.describe))
+        self.assertIn("match_defaults(db, expected)", inspect.getsource(restore))
+        self.assertIn("restore.match_defaults(db, expected)", inspect.getsource(branches))
+
+    def test_an_older_set_is_not_said_to_differ(self):
+        from velte import backup
+
+        old = {"tables": {}, "sequences": {}, "users": 0, "identities": 0, "policies": [], "roles": [], "extensions": [], "objects": []}
+        new = dict(old, default_privileges=[["public", "r", "anon", "SELECT", False]])
+        found = [d["what"] for d in backup.differences(old, new)]
+        self.assertNotIn("default privileges", found)
+        self.assertIn("default privileges", [d["what"] for d in backup.differences(dict(old, default_privileges=[]), new)])
+
+
+class Vault(TestCase):
+    """Functions read keys from the vault. The keys come along by name, and
+    one that is the cloud project's address points here instead."""
+
+    CLOUD = "https://abcdefghijklmnopqrst.supabase.co"
+    HERE = "https://ref.database.example.test"
+
+    def pair(self, rows, present=()):
+        src = Fake({"to_regclass('vault.decrypted_secrets')": [(True,)], "FROM vault.decrypted_secrets": rows})
+        dst = Fake({"to_regprocedure('vault.create_secret": [(True,)], "FROM vault.secrets": [(n,) for n in present]})
+        return src, dst
+
+    def test_named_secrets_are_copied_and_the_address_moved(self):
+        src, dst = self.pair([
+            ("project_url", "where jobs call", self.CLOUD + "/"),
+            ("hmac_key", None, "test-only-value"),
+            (None, None, "nameless"),
+        ])
+        said = []
+        copied = m.vault_secrets(src, dst, (self.CLOUD, self.HERE), say=said.append)
+        self.assertEqual(copied, 2)
+        self.assertEqual(
+            dst.ran,
+            [
+                ("SELECT vault.create_secret(%s, %s, %s)", (self.HERE, "project_url", "where jobs call")),
+                ("SELECT vault.create_secret(%s, %s, %s)", ("test-only-value", "hmac_key", "")),
+            ],
+        )
+        log = " ".join(said)
+        self.assertIn("'project_url'", log)
+        self.assertIn("1 unnamed vault secret", log)
+        self.assertNotIn("test-only-value", log)
+
+    def test_a_secret_already_here_stops_the_copy(self):
+        src, dst = self.pair([("hmac_key", None, "test-only-value")], present=("hmac_key",))
+        with self.assertRaises(m.ImportIssue) as stop:
+            m.vault_secrets(src, dst, say=lambda *_: None)
+        self.assertNotIn("test-only-value", str(stop.exception))
+        self.assertEqual(dst.ran, [])
+
+    def test_a_source_without_a_vault_is_fine(self):
+        src = Fake({"to_regclass('vault.decrypted_secrets')": [(False,)]})
+        dst = Fake({})
+        self.assertEqual(m.vault_secrets(src, dst, say=lambda *_: None), 0)
+        self.assertEqual(dst.ran, [])
+
+
+class ScheduledJobs(TestCase):
+    """pg_dump leaves out pg_cron's jobs. They come along as they ran."""
+
+    def pair(self, jobs, installed=False):
+        src = Fake({
+            "e.extname='pg_cron'": [("pg_catalog",)],
+            "to_regclass('cron.job')": [(True,)],
+            "FROM cron.job": jobs,
+        })
+        dst = Fake({
+            "FROM pg_extension WHERE extname='pg_cron'": [(installed,)],
+            "FROM pg_available_extensions": [(True,)],
+            "current_user, current_database()": [("postgres", "postgres")],
+            "cron.schedule(": [(7,)],
+        })
+        return src, dst
+
+    def test_jobs_are_scheduled_with_their_state(self):
+        src, dst = self.pair([
+            ("nightly", "47 3 * * *", "select public.tidy()", "postgres", "postgres", True),
+            ("paused", "* * * * *", "select 1", "postgres", "postgres", False),
+            ("elsewhere", "* * * * *", "select 1", "other", "postgres", True),
+        ])
+        said = []
+        self.assertEqual(m.scheduled_jobs(src, dst, say=said.append), 2)
+        self.assertEqual(
+            dst.ran,
+            [
+                ('CREATE EXTENSION IF NOT EXISTS pg_cron WITH SCHEMA "pg_catalog"', None),
+                ("SELECT cron.alter_job(%s, active := false)", (7,)),
+            ],
+        )
+        self.assertIn("'elsewhere'", " ".join(said))
+
+    def test_no_jobs_turns_nothing_on(self):
+        src, dst = self.pair([])
+        self.assertEqual(m.scheduled_jobs(src, dst, say=lambda *_: None), 0)
+        self.assertEqual(dst.ran, [])

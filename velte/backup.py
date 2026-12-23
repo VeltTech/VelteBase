@@ -256,6 +256,8 @@ def describe(db):
         (schemas,),
     )
     found["grants"] = sorted(list(row) for row in migration.api_grants(db, schemas))
+    found["column_grants"] = sorted(list(row) for row in migration.column_grants(db, schemas))
+    found["default_privileges"] = sorted(list(row) for row in migration.default_privileges(db, schemas))
     found["owners"] = listed(
         "SELECT n.nspname, c.relname, c.relkind::text, r.rolname FROM pg_class c"
         " JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner"
@@ -322,6 +324,8 @@ COMPARED = (
     ("schemas", "database", "application schemas"),
     ("row_security", "access", "row-level security switches"),
     ("grants", "access", "API grants"),
+    ("column_grants", "access", "column grants"),
+    ("default_privileges", "access", "default privileges"),
     ("owners", "access", "object ownership"),
     ("functions", "database", "functions"),
     ("triggers", "database", "triggers"),
@@ -342,7 +346,8 @@ def differences(expected, actual):
         found.append({"component": part, "what": what, "detail": detail})
 
     for key, part, words in COMPARED:
-        if expected.get(key) != actual.get(key):
+        # A set made before a part was recorded says nothing about it.
+        if key in expected and expected.get(key) != actual.get(key):
             differs(part, words, "The restored copy's %s are not the same as the set's." % words)
     for name, want in sorted(expected["tables"].items()):
         have = actual["tables"].get(name)

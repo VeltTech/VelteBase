@@ -476,6 +476,8 @@ def match_grants(db, wanted, schemas):
     with db.transaction():
         db.execute("SET LOCAL search_path = pg_catalog")
         extra = sorted(migration.api_grants(db, schemas) - wanted)
+        # The backup's own column grants, which the revokes below would wipe.
+        columns = migration.column_grants(db, schemas)
         for kind, name, role, privilege, grantable in extra:
             option = "GRANT OPTION FOR " if grantable and (kind, name, role, privilege, False) in wanted else ""
             # The names are regclass and regprocedure text from this server,
@@ -486,7 +488,22 @@ def match_grants(db, wanted, schemas):
                     sql.SQL("PUBLIC") if role == "PUBLIC" else sql.Identifier(role),
                 )
             )
+        migration.keep_column_grants(db, columns, schemas)
     return len(extra)
+
+
+def match_defaults(db, expected):
+    """Give postgres's future objects the default grants the set records,
+    as migration.match_default_privileges does for an import. A set made
+    before these were recorded leaves them as they are. Returns how many
+    changes were made."""
+    if "default_privileges" not in expected:
+        return 0
+    with db.transaction():
+        db.execute("SET LOCAL search_path = pg_catalog")
+        return migration.match_default_privileges(
+            db, expected["default_privileges"], expected["schemas"]
+        )
 
 
 def put_file(service, folder, item, tries=3):
@@ -778,6 +795,7 @@ def restore_set(
                     log=store.root / "logs" / ("restore-%s.log" % target["ref"]),
                 )
                 notes["grantsRemoved"] = match_grants(db, expected["grants"], expected["schemas"])
+                notes["defaultsChanged"] = match_defaults(db, expected)
                 db.execute("NOTIFY pgrst, 'reload schema'")
                 (store.root / "logs" / ("restore-%s.log" % target["ref"])).unlink(missing_ok=True)
                 done["database"], done["notes"] = True, notes
