@@ -19,6 +19,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      bundle_sha: ${{ steps.bundle.outputs.sha }}
+      build_id: ${{ steps.bundle.outputs.build_id }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,8 +34,31 @@ jobs:
         run: |
           pip install -q -r requirements.txt
           npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the console before testing its pages
+        run: |
+          npm --prefix ui ci --no-audit --no-fund
+          npm --prefix ui run build
+          node ui/scripts/check-build.mjs
       - name: Tests
         run: python -m unittest discover -s tests -p "test_*.py"
+
+      - name: Package the tested console and install script
+        id: bundle
+        run: |
+          tar -czf "$RUNNER_TEMP/velte.tar.gz" deploy/vps-deploy.sh ui/out
+          export VELTE_BUNDLE_SHA
+          VELTE_BUNDLE_SHA="$(sha256sum "$RUNNER_TEMP/velte.tar.gz" | cut -d' ' -f1)"
+          sh deploy/receive.sh --check-only < "$RUNNER_TEMP/velte.tar.gz"
+          echo "sha=$VELTE_BUNDLE_SHA" >> "$GITHUB_OUTPUT"
+          echo "build_id=$(cat ui/out/build-id.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: velte-console
+          path: ${{ runner.temp }}/velte.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
 
   deploy:
     needs: test
@@ -43,6 +69,11 @@ jobs:
       url: https://${{ vars.VELTE_DOMAIN }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: velte-console
+          path: ${{ runner.temp }}
 
       - name: SSH key and the server's host key
         env:
@@ -83,15 +114,16 @@ jobs:
           VELTE_DIR: ${{ vars.VELTE_DIR }}
           VELTE_DOMAIN: ${{ vars.VELTE_DOMAIN }}
           VELTE_SHA: ${{ github.sha }}
+          VELTE_BUNDLE_SHA: ${{ needs.test.outputs.bundle_sha }}
           VELTE_REPO: https://github.com/${{ github.repository }}.git
           VELTE_PROJECT_URL: ${{ vars.VELTE_PROJECT_URL }}
         run: |
           set -o pipefail
-          remote="$(printf 'VELTE_DIR=%q VELTE_DOMAIN=%q VELTE_SHA=%q VELTE_REPO=%q VELTE_PROJECT_URL=%q bash -s' \
-            "$VELTE_DIR" "$VELTE_DOMAIN" "$VELTE_SHA" "$VELTE_REPO" "$VELTE_PROJECT_URL")"
+          remote="$(printf 'export VELTE_DIR=%q VELTE_DOMAIN=%q VELTE_SHA=%q VELTE_REPO=%q VELTE_PROJECT_URL=%q VELTE_BUNDLE_SHA=%q;' \
+            "$VELTE_DIR" "$VELTE_DOMAIN" "$VELTE_SHA" "$VELTE_REPO" "$VELTE_PROJECT_URL" "$VELTE_BUNDLE_SHA")"
           ssh -i ~/.ssh/deploy_key -p "${SSH_PORT:-22}" \
             -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=30 \
-            "$SSH_USER@$HOST" "$remote" < deploy/vps-deploy.sh | tee deploy.log
+            "$SSH_USER@$HOST" "$remote $(cat deploy/receive.sh)" < "$RUNNER_TEMP/velte.tar.gz" | tee deploy.log
           if grep -qx 'waiting-for-owner' deploy.log; then
             echo "owner=missing" >> "$GITHUB_OUTPUT"
           fi
@@ -99,11 +131,18 @@ jobs:
       - name: The console answers at its public address
         if: steps.deploy.outputs.owner != 'missing'
         env:
+          EXPECTED_BUILD: ${{ needs.test.outputs.build_id }}
           VELTE_DOMAIN: ${{ vars.VELTE_DOMAIN }}
         run: |
           code="$(curl -s -L --max-redirs 3 --connect-timeout 15 -m 30 -o /dev/null -w '%{http_code}' --retry 3 --retry-delay 5 "https://$VELTE_DOMAIN/")"
           echo "https://$VELTE_DOMAIN answers $code"
           test "$code" = "200"
+          live="$(curl -fsS --connect-timeout 15 -m 30 --retry 3 "https://$VELTE_DOMAIN/build-id.txt?run=$GITHUB_RUN_ID")"
+          if [ -z "$EXPECTED_BUILD" ] || [ "$live" != "$EXPECTED_BUILD" ]; then
+            echo "::error::The console did not serve the tested build."
+            exit 1
+          fi
+          echo "The public console serves the tested build."
 
       - name: Remove the key from the runner
         if: always()

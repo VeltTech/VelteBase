@@ -4,7 +4,8 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
-const output = join(root, "out");
+// The VPS checks a staged export before replacing the live pages.
+const output = process.argv[2] === "--check-dir" ? process.argv[3] : join(root, "out");
 const stamp = join(output, "build-id.txt");
 const files = ["package.json", "package-lock.json", "tsconfig.json"];
 for (const name of readdirSync(root)) {

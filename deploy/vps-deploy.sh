@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Deploys Velte on the VPS. The GitHub workflow runs it over SSH as the deploy
-# user, with these set:
+# deploy/receive.sh runs this with the verified console directory as $1.
+# The GitHub workflow supplies these settings over SSH:
 #   VELTE_DIR     where Velte lives, such as /opt/velte-database
 #   VELTE_DOMAIN  the console's public name, such as database.macsak.ca
 #   VELTE_SHA     the commit to deploy
@@ -12,6 +12,7 @@ set -euo pipefail
 : "${VELTE_DIR:?}" "${VELTE_DOMAIN:?}" "${VELTE_SHA:?}" "${VELTE_REPO:?}"
 VELTE_PROJECT_URL="${VELTE_PROJECT_URL:-}"
 
+SCREENS="${1:?Expected the verified console export}"
 APP="$VELTE_DIR/app"
 STATE="$VELTE_DIR/state"
 VENV="$VELTE_DIR/venv"
@@ -94,8 +95,23 @@ node --version
 (cd "$APP" && npm ci --ignore-scripts --no-audit --no-fund)
 done_
 
-step "Console screens"
-(cd "$APP/ui" && npm ci --no-audit --no-fund && npm run build)
+step "Install the tested console"
+# Stage on the same filesystem. Keep the serving directory intact until the
+# entire export is present and matches the checked-out commit.
+(
+  cd "$APP/ui"
+  stage=$(mktemp -d .console.XXXXXXXXXX)
+  trap '
+    if [ -d "$stage/old" ] && [ ! -e out ]; then
+      mv "$stage/old" out || exit 1
+    fi
+    rm -rf -- "$stage"
+  ' EXIT
+  cp -a "$SCREENS" "$stage/new"
+  node scripts/check-build.mjs --check-dir "$stage/new"
+  if [ -d out ]; then mv out "$stage/old"; fi
+  mv "$stage/new" out
+)
 done_
 
 step "PM2"
@@ -143,7 +159,7 @@ else
     pm2 start "$RUN" --name "$SERVICE" --interpreter bash --kill-timeout 15000 --time >/dev/null
   fi
   pm2 save >/dev/null
-  for i in $(seq 1 60); do
+  for _ in $(seq 1 60); do
     code="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $VELTE_DOMAIN" -H "X-Forwarded-Proto: https" -H "X-Forwarded-Host: $VELTE_DOMAIN" "http://127.0.0.1:$PORT/" || true)"
     [ "$code" = "200" ] && break
     sleep 2
@@ -151,7 +167,7 @@ else
   pm2 describe "$SERVICE" | grep -E "status|restarts|uptime" | head -3
   echo "console answers an https visit through the proxy: $code"
   if [ "$code" != "200" ]; then
-    pm2 logs "$SERVICE" --lines 40 --nostream | sed -E 's/(PASSWORD|SECRET|KEY)=[^ ]*/\1=…/g'
+    pm2 logs "$SERVICE" --lines 40 --nostream | sed -E 's/(PASSWORD|SECRET|KEY)=[^ ]*/\1=â€¦/g'
     exit 1
   fi
 fi
