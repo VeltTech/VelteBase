@@ -241,7 +241,7 @@ class Workflow(TestCase):
         self.db.commit.assert_called_once()
         self.assertEqual(
             self.history()[-1],
-            f"Database imported from {CLOUD}. Verified 105 application rows and 3 Supabase Auth accounts.",
+            f"Database imported from {CLOUD}. Verified 105 application rows and 3 Auth accounts.",
         )
         self.assertNotIn("test-db-only", self.output.getvalue())
 
@@ -310,6 +310,7 @@ class Workflow(TestCase):
             self.assertNotIn(secret, str(self.history()) + self.output.getvalue())
         self.assertIn("3 files copied, 1 already there", self.output.getvalue())
         self.assertIn("Storage copied and verified", self.history()[-1])
+        self.assertIn("Verified 4 files.", self.history()[-1])
 
     def test_mismatch_never_marked_verified(self):
         run = self.setup_files()

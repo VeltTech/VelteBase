@@ -1199,7 +1199,7 @@ def run_import(store, args, operator=None):
             # own user tables are among the application rows.
             verified = (
                 f"Verified {quantity(count, 'application row')} and "
-                f"{quantity(plan.users, 'Supabase Auth account')}."
+                f"{quantity(plan.users, 'Auth account')}."
             )
             say("Database copy committed. " + verified)
             with store.db.begin() as con:
@@ -1355,7 +1355,8 @@ def storage_copy(store, project, config, args, operator=None):
         store.log(
             con,
             project["id"],
-            f"Storage copied and verified for {quantity(len(buckets), 'bucket')} from {args.source}.",
+            f"Storage copied and verified for {quantity(len(buckets), 'bucket')} from {args.source}. "
+            f"Verified {quantity(copied + present, 'file')}.",
         )
     say(
         "File contents verified. Revoke the temporary cloud S3 keys and test private file access."

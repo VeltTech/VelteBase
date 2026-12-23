@@ -28,7 +28,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from . import second
 from .agent import Project as Agent, Refused
-from .store import console_sessions, events, orgs, projects, users
+from .store import console_sessions, events, import_checks, orgs, projects, users
 from .health import host_status, report
 from .importing import Busy, Imports
 from . import pooling
@@ -963,6 +963,50 @@ def app_for(store, *, second_required=False, public_address=None):
         schedule.starting_policy(store, made, g.member, data.get("timezone"))
         return jsonify(public(made)), 202
 
+    def transfer_history(con, project_id):
+        """Use committed audit events, including imports made before checklists."""
+        query = (
+            select(events.c.id, events.c.time, events.c.message)
+            .where(events.c.project == project_id)
+            .order_by(events.c.id.desc()).limit(1)
+        )
+        database = con.execute(query.where(
+            events.c.message.startswith("Database imported from ")
+        )).mappings().first()
+        if not database:
+            return []
+        source = re.match(r"Database imported from ([a-z0-9]{20})\.", database["message"])
+        if not source:
+            return []
+        storage = con.execute(query.where(
+            events.c.id > database["id"],
+            events.c.message.startswith("Storage copied and verified for "),
+            events.c.message.contains(f" from {source.group(1)}."),
+        )).mappings().first()
+        return [database, storage] if storage else [database]
+
+    def review_for(con, transfers):
+        # Older file receipts have only a bucket count. Do not substitute the
+        # current object count, which may include files added after the copy.
+        def number(message, pattern):
+            found = re.search(pattern, message)
+            return int(found.group(1).replace(",", "")) if found else None
+
+        revision = transfers[-1]["id"]
+        database = transfers[0]["message"]
+        storage = transfers[1]["message"] if len(transfers) > 1 else ""
+        return dict(
+            revision=revision,
+            checked=list(con.scalars(
+                select(import_checks.c.name).where(import_checks.c.transfer == revision)
+                .order_by(import_checks.c.name)
+            )),
+            rows=number(database, r"Verified ([\d,]+) application rows?\b"),
+            accounts=number(database, r"and ([\d,]+) (?:Supabase )?Auth accounts?\b"),
+            buckets=number(storage, r"for ([\d,]+) buckets?\b"),
+            files=number(storage, r"Verified ([\d,]+) files?\b"),
+        )
+
     @app.get("/api/projects/<ref>")
     def detail(ref):
         with store.db.connect() as con:
@@ -979,22 +1023,14 @@ def app_for(store, *, second_required=False, public_address=None):
             history = [dict(e) for e in history]
             # Keep the owner's file-copy step available even after the
             # database import has rolled out of the recent activity list.
-            imports = []
-            if g.member["role"] == "owner":
-                for prefix in ("Database imported from ", "Storage copied and verified "):
-                    entry = con.execute(
-                        select(events.c.time, events.c.message)
-                        .where(events.c.project == p["id"], events.c.message.startswith(prefix))
-                        .order_by(events.c.id.desc())
-                        .limit(1)
-                    ).mappings().first()
-                    if entry:
-                        imports.append(dict(entry))
+            imports = transfer_history(con, p["id"]) if g.member["role"] == "owner" else []
+            review = review_for(con, imports) if imports else None
         host, snapshot = host_status(store.root)
         item = observed(p, host, snapshot, positions, detail=True)
         item["events"] = history
         if imports:
-            item["imports"] = imports
+            item["imports"] = [dict(time=e["time"], message=e["message"]) for e in imports]
+            item["importReview"] = review
         item["metricsAvailable"] = True
         if item["live"] == "ready" and g.member["role"] != "viewer":
             _, session_port, transaction_port = ports(p["id"])
@@ -1634,6 +1670,31 @@ def app_for(store, *, second_required=False, public_address=None):
         return begin_import(
             lambda: running.database(p, source, host, password, certificate)
         )
+
+    @app.post("/api/projects/<ref>/import/checks")
+    def set_import_check(ref):
+        """Save one manual check. Separate owners can work on different items."""
+        p = import_project(ref)
+        if p["state"] != "ready":
+            abort(409, "Start the project before reviewing this import.")
+        data = body()
+        name, checked, revision = data.get("name"), data.get("checked"), data.get("revision")
+        if (name not in ("access", "auth", "files", "services", "recovery", "app")
+                or type(checked) is not bool or type(revision) is not int):
+            abort(400, "Choose a valid import check.")
+        with store.db.begin() as con:
+            transfers = transfer_history(con, p["id"])
+            if not transfers or revision != transfers[-1]["id"]:
+                abort(409, "The import has changed. Refresh and review the latest copy.")
+            if checked:
+                con.execute(store.insert_once(
+                    import_checks, dict(transfer=revision, name=name), ["transfer", "name"]
+                ))
+            else:
+                con.execute(import_checks.delete().where(
+                    import_checks.c.transfer == revision, import_checks.c.name == name
+                ))
+        return jsonify(saved=True)
 
     @app.post("/api/projects/<ref>/import/decision")
     def import_decision(ref):

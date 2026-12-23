@@ -191,7 +191,10 @@ function OverviewTab({
   const word = PROTECTION[protection.status];
   const { last, schedule, repository, keys } = protection;
   return (
-    <div className="space-y-6">
+    <div className="flex flex-col gap-6">
+      <div className={keys.ready ? "order-1" : ""}>
+        <RecoveryKeyPanel keys={keys} owner={owner} onChanged={refresh} />
+      </div>
       <Section
         id="protection"
         title="Protection"
@@ -274,7 +277,7 @@ function OverviewTab({
                 : "Kept away from this computer"}
             <span className="block text-xs text-muted-foreground">
               {!keys.ready
-                ? "Set it up below"
+                ? owner ? "Set it up above" : "Ask a workspace owner"
                 : keys.lent
                   ? "Here for the restore that is running"
                   : keys.identityHere
@@ -285,7 +288,6 @@ function OverviewTab({
         </dl>
       </Section>
       <Objectives protection={protection} restores={data.restores} />
-      <RecoveryKeyPanel keys={keys} owner={owner} onChanged={refresh} />
       <p className="text-sm text-muted-foreground">
         {protection.counts.sets}{" "}
         {protection.counts.sets === 1 ? "recovery set" : "recovery sets"} kept
@@ -452,7 +454,20 @@ export function BackupsView({
     await Promise.all([backups.refresh(), report.refresh()]);
   }
 
+  const backupBlocked = !full?.protection.keys.ready
+    ? "A workspace owner must set up the recovery key first"
+    : !full.protection.switchedOn || full.protection.recoveryMode
+      ? "Backups are unavailable in the current recovery settings"
+      : open?.operation === "backup"
+        ? "A backup of this project is already under way"
+        : project.state !== "ready"
+          ? "Only a Ready project can be backed up"
+          : backups.error
+            ? "Waiting for backup status"
+            : undefined;
+
   async function backUp() {
+    if (starting || backupBlocked || member.role === "viewer") return;
     setStarting(true);
     try {
       const made = await api<{ job: Job; created: boolean }>(
@@ -495,7 +510,7 @@ export function BackupsView({
           </p>
         </div>
         {full && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-2">
             <Pill
               tone={backups.error ? "hold" : live ? "ok" : "idle"}
               live={Boolean(backups.error)}
@@ -520,29 +535,27 @@ export function BackupsView({
               {live ? <PauseIcon aria-hidden /> : <PlayIcon aria-hidden />}
               {live ? "Pause updates" : "Resume updates"}
             </Button>
-            {member.role !== "viewer" && (
+            {!full.protection.keys.ready ? (
+              tab !== "overview" && owner ? (
+                <Link
+                  className="text-sm font-medium text-link underline underline-offset-4"
+                  href={path("overview")}
+                >
+                  Set up recovery key
+                </Link>
+              ) : null
+            ) : member.role !== "viewer" ? (
               <ActionButton
                 busy={starting}
                 busyLabel="Starting…"
                 icon={<CloudArrowUpIcon aria-hidden />}
-                disabled={
-                  Boolean(open && open.operation === "backup") ||
-                  !full.protection.switchedOn ||
-                  full.protection.recoveryMode ||
-                  project.state !== "ready"
-                }
-                title={
-                  open && open.operation === "backup"
-                    ? "A backup of this project is already under way"
-                    : project.state !== "ready"
-                      ? "Only a Ready project can be backed up"
-                      : undefined
-                }
+                disabled={Boolean(backupBlocked)}
+                title={backupBlocked}
                 onClick={backUp}
               >
                 Back up now
               </ActionButton>
-            )}
+            ) : null}
           </div>
         )}
       </div>

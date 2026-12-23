@@ -126,13 +126,13 @@ export const IMPORT: { id: string; title: string; body: ReactNode }[] = [
           ]}
         />
         <P>
-          The account and bucket counts cover only Supabase&apos;s own sign-in
+          The account and bucket counts cover only the source project&apos;s sign-in
           and storage services. An application that keeps its users in its own
           tables shows no accounts there. Those tables are copied like any
           other.
         </P>
         <P>
-          Supabase&apos;s cloud services are often newer than the ones a Velte
+          The source services may be newer than the ones a Velte
           project runs. Where a bucket uses a setting Velte&apos;s Storage does
           not offer yet, such as file versioning or lifecycle rules, the check
           says so and the bucket is copied without it. A setting nobody changed
@@ -149,9 +149,9 @@ export const IMPORT: { id: string; title: string; body: ReactNode }[] = [
           import carries on, and the page picks it up where it is.
         </P>
         <P>
-          If you would rather not type the password into a browser, open Run it
-          from PowerShell instead on the same page. It gives the same two steps
-          as commands, and the password is typed at a hidden prompt.
+          After the transfer, review the totals and file links. Owners can save
+          the checks they have performed and return to them from another device.
+          A new verified transfer starts a fresh checklist.
         </P>
 
         <Part>What is copied and what is not</Part>
@@ -183,7 +183,7 @@ export const IMPORT: { id: string; title: string; body: ReactNode }[] = [
     body: (
       <>
         <P>
-          Files kept in Supabase Storage are copied in a separate step on the
+          Files in cloud storage are copied in a separate step on the
           same page, after the database. Files an application keeps somewhere
           else, such as its own S3 bucket, are not part of the import and stay
           where they are. When the cloud project has no buckets, the page says
@@ -205,7 +205,7 @@ export const IMPORT: { id: string; title: string; body: ReactNode }[] = [
               title: "Copy the files",
               body: (
                 <>
-                  Under Copy Storage files, enter the region and the two parts
+                  Under Copy storage files, enter the region and the two parts
                   of the key, then choose Copy the files. They are used for this
                   one copy and kept nowhere.
                 </>

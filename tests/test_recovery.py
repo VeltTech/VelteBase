@@ -1639,6 +1639,17 @@ class Catalogue(Base):
         kit.write_text(self.kit)
         return fresh, kit
 
+    def test_catalogue_backup_escapes_uri_characters_in_the_state_path(self):
+        root = self.root / "Lab #1 100%"
+        root.mkdir()
+        store = Store(root)
+        self.addCleanup(store.db.dispose)
+        sealing.setup(root, keep_identity=True)
+        repo = repository.named(root)
+        recovery.catalogue_backup(store, repo)
+        found = recovery.discover(repo, sealing.trusted(root))
+        self.assertEqual(len(found["catalogue"]), 1)
+
     def test_every_backup_leaves_a_copy_of_the_catalog_beside_the_sets(self):
         self.backed_up()
         found = recovery.discover(self.repo(), sealing.trusted(self.root))

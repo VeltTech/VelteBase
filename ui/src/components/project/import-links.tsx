@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { LinkIcon } from "@phosphor-icons/react";
+import { CheckCircleIcon, LinkIcon } from "@phosphor-icons/react";
 import { Notice, Section, Spinner } from "@/components/bits";
 import { useToast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
@@ -64,9 +64,11 @@ export function FileLinks({
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<number | null>(null);
   const { data, error, loading } = links;
+  const verified = data?.rows === 0 && !error;
   const signed = data?.places.reduce((sum, p) => sum + (p.signed ?? 0), 0) ?? 0;
 
   async function update() {
+    if (!filesReady || error || !data?.rows) return;
     setBusy(true);
     try {
       const answer = await api<{ rows: number }>(
@@ -93,14 +95,18 @@ export function FileLinks({
     <Section
       id="step-links"
       className="scroll-mt-20 lg:scroll-mt-0"
-      title="4. Update file links"
-      action={<LinkIcon className="size-5 text-muted-foreground" aria-hidden />}
+      title={verified ? "4. File links verified" : "4. Update file links"}
+      action={verified ? (
+        <CheckCircleIcon className="size-5 text-ok" aria-hidden />
+      ) : (
+        <LinkIcon className="size-5 text-muted-foreground" aria-hidden />
+      )}
     >
-      <p className="max-w-[80ch] text-sm leading-6 text-muted-foreground">
-        Rows copied from the cloud still hold the cloud addresses of their
-        files, such as a product&apos;s image. This points them at the copies in
-        this project, in every table at once.
-      </p>
+      {(!imported || (data && data.rows > 0 && !error)) && (
+        <p className="max-w-[80ch] text-sm leading-6 text-muted-foreground">
+          Check for file links in imported rows and point them at the copies in this project.
+        </p>
+      )}
       {!imported ? (
         <p className="mt-2 text-xs text-muted-foreground">
           This opens once the database has been imported.
@@ -124,7 +130,7 @@ export function FileLinks({
         >
           <Spinner /> Looking through your tables…
         </p>
-      ) : error && !data ? (
+      ) : error ? (
         <Notice className="mt-4" title="The tables could not be read">
           {error.message}{" "}
           <button
@@ -136,12 +142,12 @@ export function FileLinks({
           </button>
         </Notice>
       ) : data && data.rows === 0 ? (
-        <p role="status" className="mt-4 text-sm">
+        <p role="status" className="text-sm">
           {done
             ? "Updated " +
               count(done, "link") +
-              ". No row links to the cloud project's files any more."
-            : "No row links to the cloud project's files."}
+              ". No cloud file links remain."
+            : "No cloud file links found. No changes needed."}
         </p>
       ) : data ? (
         <div className="mt-4 space-y-4">
@@ -208,7 +214,7 @@ export function FileLinks({
             </Button>
           ) : (
             <p className="text-xs text-muted-foreground">
-              Copy the Storage files first, so the new links find them.
+              Copy the storage files first, so the new links find them.
             </p>
           )}
         </div>
@@ -234,7 +240,7 @@ export function FileLinks({
             >
               Cancel
             </Button>
-            <Button disabled={busy} onClick={() => void update()}>
+            <Button disabled={busy || !filesReady || Boolean(error) || !data?.rows} onClick={() => void update()}>
               {busy ? <Spinner /> : null}
               Update links
             </Button>

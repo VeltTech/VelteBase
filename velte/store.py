@@ -134,6 +134,15 @@ events = Table(
     Column("kind", String(12)),
 )
 
+# Each completed database or file transfer gets a fresh owner checklist.
+# Deleting the project also removes these entries with its audit events.
+import_checks = Table(
+    "import_checks",
+    schema,
+    Column("transfer", ForeignKey("project_events.id", ondelete="CASCADE"), primary_key=True),
+    Column("name", String(24), primary_key=True),
+)
+
 # ---- Agents over the web --------------------------------------------------
 # A program that signs agents in on someone's behalf, such as AgentX. It
 # registers itself and may only send its person back to this computer's own

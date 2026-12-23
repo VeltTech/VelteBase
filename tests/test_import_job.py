@@ -137,7 +137,7 @@ class Jobs(Base):
         self.db.commit.assert_called_once()
         self.assertEqual(
             self.history()[-1],
-            f"Database imported from {CLOUD}. Verified 105 application rows and 3 Supabase Auth accounts.",
+            f"Database imported from {CLOUD}. Verified 105 application rows and 3 Auth accounts.",
         )
         self.assertIn("Database copy committed.", " ".join(status["lines"]))
 
@@ -321,6 +321,7 @@ class Jobs(Base):
         # The keys typed on the page are the ones the cloud is asked with.
         self.assertEqual(service.call_args_list[0].args[1:4], ("ca-central-1", "source-id", "source-secret"))
         self.assertIn("Storage copied and verified", self.history()[-1])
+        self.assertIn("Verified 7 files.", self.history()[-1])
         self.assertIn("7 files copied, 0 already there, 0.0 MB read back and compared.", status["lines"])
         said = json.dumps(status) + str(self.history())
         for secret in ("source-id", "source-secret", "local-id", "local-secret"):
@@ -378,6 +379,47 @@ class Console(Base):
         after = self.client.get(f"/api/projects/{self.ref}/import").get_json()
         self.assertEqual(after["buckets"], 0)
 
+    def test_review_tracks_receipts_and_is_reset_by_a_new_verified_copy(self):
+        pid = self.project["id"]
+        path = f"/api/projects/{self.ref}"
+
+        def detail():
+            with (patch("velte.web.host_status", return_value=({}, {})),
+                  patch("velte.web.report", return_value=dict(live="unknown", healthy=0, total=0, reason=""))):
+                return self.client.get(path).get_json()
+
+        def record(message):
+            with self.store.db.begin() as con:
+                self.store.log(con, pid, message)
+
+        payload = {"name": "auth", "checked": True, "revision": 1}
+        self.assertNotIn("importReview", detail())
+        self.assertEqual(self.post("import/checks", payload).status_code, 409)
+        record(f"Database imported from {CLOUD}. Verified 1,104 application rows and 1 Supabase Auth account.")
+        record(f"Storage copied and verified for 2 buckets from {CLOUD}.")
+        review = detail()["importReview"]
+        self.assertEqual((review["rows"], review["accounts"], review["buckets"]), (1104, 1, 2))
+        self.assertIsNone(review["files"])
+        payload["revision"] = review["revision"]
+        for invalid in ({"name": "invalid"}, {"checked": "true"}, {"revision": True}):
+            self.assertEqual(self.post("import/checks", payload | invalid).status_code, 400)
+        for name in ("auth", "access", "auth"):
+            self.assertEqual(self.post("import/checks", payload | {"name": name}).status_code, 200)
+        self.assertEqual(detail()["importReview"]["checked"], ["access", "auth"])
+        self.assertEqual(self.post("import/checks", payload | {"checked": False}).status_code, 200)
+        self.assertEqual(detail()["importReview"]["checked"], ["access"])
+        record(f"Storage copied and verified for 1 bucket from {CLOUD}. Verified 1,003 files.")
+        newer = detail()["importReview"]
+        self.assertEqual(newer["files"], 1003)
+        self.assertEqual(newer["checked"], [])
+        self.assertEqual(self.post("import/checks", payload).status_code, 409)
+        record(f"Database imported from {CLOUD}. Verified 1 application row and 0 Auth accounts.")
+        newest = detail()
+        self.assertEqual(len(newest["imports"]), 1)
+        self.assertIsNone(newest["importReview"]["buckets"])
+        self.assertEqual(newest["importReview"]["accounts"], 0)
+        self.store.forget(pid)
+
     def test_what_is_sent_must_be_complete_and_plain(self):
         for body in (
             {"source": CLOUD, "host": POOL},
@@ -416,6 +458,7 @@ class Console(Base):
         other = self.sign_in("dev@example.test", password)
         body = {"source": CLOUD, "host": POOL, "password": SECRET}
         self.assertEqual(self.post("import", body, other).status_code, 403)
+        self.assertEqual(self.post("import/checks", {}, other).status_code, 403)
         self.assertEqual(
             other.get(f"/api/projects/{self.ref}/import").status_code, 403
         )

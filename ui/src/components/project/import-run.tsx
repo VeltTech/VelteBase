@@ -280,21 +280,21 @@ export function DatabaseImport({
               </Fact>
             ) : null}
             <Fact
-              name="Supabase Auth accounts"
+              name="Auth accounts"
               note={
                 job.plan.users
                   ? "Copied with their sign-in methods, so people keep their passwords."
-                  : "This project has no accounts in Supabase’s own sign-in service. Users your app keeps in its own tables are copied with those tables."
+                  : "This project has no accounts in the cloud sign-in service. Users your app keeps in its own tables are copied with those tables."
               }
             >
               {job.plan.users ? job.plan.users.toLocaleString("en") : "None"}
             </Fact>
             <Fact
-              name="Supabase Storage"
+              name="cloud storage"
               note={[
                 job.plan.buckets
                   ? ""
-                  : "This project has no file buckets in Supabase Storage. Files your app keeps in another service, such as its own S3 bucket, are not part of this import and stay where they are.",
+                  : "This project has no file buckets in cloud storage. Files your app keeps in another service, such as its own S3 bucket, are not part of this import and stay where they are.",
                 ...Object.entries(job.plan.otherBuckets ?? {}).map(
                   ([kind, n]) =>
                     count(n, kind + " bucket") +
@@ -414,10 +414,9 @@ export function DatabaseImport({
           id="source-certificate-note"
           className="max-w-[65ch] text-xs leading-5 text-muted-foreground"
         >
-          Supabase signs its databases with its own certificate, so Velte needs
-          it to prove it is talking to yours. Download it from the source
-          project’s Database Settings, under SSL Configuration. You choose it
-          once: Velte keeps it for later imports.
+          Velte uses the source certificate to verify the database connection.
+          Download it from Database Settings under SSL Configuration in the
+          cloud project. Velte keeps it for later imports.
         </p>
       </div>
       {problem && (
@@ -482,8 +481,7 @@ export function FileImport({
     return (
       <div role="status" className="max-w-[65ch] space-y-1.5 text-sm leading-6">
         <p>
-          Nothing to copy. The cloud project had no file buckets in Supabase
-          Storage.
+          Nothing to copy. The cloud project had no file buckets in cloud storage.
         </p>
         <p className="text-muted-foreground">
           Files your app keeps in another service, such as its own S3 bucket,

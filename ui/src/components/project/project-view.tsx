@@ -8,7 +8,6 @@ import { ActionButton, CopyButton, Notice, Section } from "@/components/bits";
 import { Activity } from "@/components/project/activity";
 import { BackupsView } from "@/components/project/backups";
 import { BranchesView } from "@/components/project/branches";
-import { ProtectionSummary } from "@/components/project/protection-summary";
 import { Logs } from "@/components/project/logs";
 import { ImportData } from "@/components/project/import-data";
 import { StudioSignIn } from "@/components/project/connect";
@@ -707,12 +706,6 @@ export function ProjectView() {
           actionFor={serviceAction}
         />
       </div>
-      {project.state === "ready" && !error ? (
-        <ProtectionSummary
-          key={"protection-" + project.ref}
-          projectRef={project.ref}
-        />
-      ) : null}
 
       {project.state === "ready" ? null : (
         <div className="mt-10 grid grid-cols-1 items-start gap-6 xl:grid-cols-2">

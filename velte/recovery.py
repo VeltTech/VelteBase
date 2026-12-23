@@ -134,7 +134,9 @@ def catalogue_backup(store, repo):
         if engine == "sqlite":
             # SQLite's own online backup: a whole, consistent copy taken
             # while the console and the workers go on using the catalog.
-            source = sqlite3.connect("file:%s?mode=ro" % (store.root / "console.db").as_posix(), uri=True)
+            # Escape URI delimiters in the folder name (including # on Windows).
+            catalogue = (store.root / "console.db").resolve().as_uri()
+            source = sqlite3.connect(catalogue + "?mode=ro", uri=True)
             copy = sqlite3.connect(plain / "catalogue.sqlite")
             try:
                 source.backup(copy)

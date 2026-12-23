@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   ArrowsClockwiseIcon,
   CaretDownIcon,
@@ -1059,34 +1059,35 @@ export function AuditTrail({
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [total, setTotal] = useState(0);
   const [missing, setMissing] = useState<"restart" | "failed" | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [page, setPage] = useState<{ after: Entry[] | null }>({ after: null });
+  const [loaded, setLoaded] = useState<typeof page | null>(null);
+  const busy = page !== loaded;
 
-  const load = useCallback(
-    async (after: Entry[] | null) => {
-      setBusy(true);
-      try {
-        const last = after?.[after.length - 1];
-        const before = last
-          ? "&before=" + new Date(last.at).getTime() / 1000
-          : "";
-        const next = await api<{ entries: Entry[]; total: number }>(
-          address + "?most=50" + before,
-        );
+  useEffect(() => {
+    if (!ready || !allowed) return;
+    const request = new AbortController();
+    const { after } = page;
+    const last = after?.[after.length - 1];
+    const before = last ? "&before=" + new Date(last.at).getTime() / 1000 : "";
+    void api<{ entries: Entry[]; total: number }>(
+      address + "?most=50" + before,
+      { signal: request.signal },
+    ).then(
+      (next) => {
+        if (request.signal.aborted) return;
         setEntries([...(after ?? []), ...next.entries]);
         setTotal(next.total);
         setMissing(null);
-      } catch (caught) {
+        setLoaded(page);
+      },
+      (caught) => {
+        if (request.signal.aborted) return;
         setMissing(needsRestart(caught) ? "restart" : "failed");
-      } finally {
-        setBusy(false);
-      }
-    },
-    [address],
-  );
-
-  useEffect(() => {
-    if (ready && allowed) void load(null);
-  }, [ready, allowed, load]);
+        setLoaded(page);
+      },
+    );
+    return () => request.abort();
+  }, [address, ready, allowed, page]);
 
   let body;
   if (!allowed)
@@ -1238,7 +1239,7 @@ export function AuditTrail({
               busy={busy}
               busyLabel="Loading…"
               icon={<CaretDownIcon aria-hidden />}
-              onClick={() => void load(entries)}
+              onClick={() => setPage({ after: entries })}
             >
               Show older
             </ActionButton>
@@ -1265,7 +1266,7 @@ export function AuditTrail({
             busy={busy}
             busyLabel="Refreshing…"
             icon={<ArrowsClockwiseIcon aria-hidden />}
-            onClick={() => void load(null)}
+            onClick={() => setPage({ after: null })}
           >
             Refresh
           </ActionButton>

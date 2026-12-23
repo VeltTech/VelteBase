@@ -79,12 +79,22 @@ export interface Connection {
   s3?: { endpoint: string; region: string; accessKeyId: string };
 }
 
+export interface ImportReview {
+  revision: number;
+  checked: string[];
+  rows: number | null;
+  accounts: number | null;
+  buckets: number | null;
+  files: number | null;
+}
+
 export interface Project extends ProjectSummary {
   host: Host;
   services: ServiceReport;
   metricsAvailable?: boolean;
   events: ProjectEvent[];
   imports?: ProjectEvent[];
+  importReview?: ImportReview;
   connection?: Connection;
 }
 

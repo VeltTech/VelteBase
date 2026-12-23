@@ -21,6 +21,7 @@ import {
 } from "@phosphor-icons/react";
 import { TONES } from "@/components/bits";
 import { STUDIO, useProject } from "@/components/project/project-data";
+import { ProtectionSummary } from "@/components/project/protection-summary";
 import { ServiceDots } from "@/components/project/service-dots";
 import {
   Traffic,
@@ -297,7 +298,7 @@ function DatabaseMap({
       </div>
       {network ? (
         <div className="db-node network-details">
-          <strong>Local network</strong>
+          <strong>Project network</strong>
           {connection ? (
             <>
               <dl>
@@ -349,8 +350,10 @@ export function ProjectOverview({
   status: { text: string; tone: Tone };
   panel: ReactNode;
 }) {
-  const { setConnecting, openStudio, toolsBlocked, refresh } = useProject();
+  const { setConnecting, openStudio, toolsBlocked, refresh, error } = useProject();
   const { connection } = project;
+  const endpoint = connection ? new URL(connection.url) : null;
+  const apiPort = endpoint?.port || (endpoint?.protocol === "https:" ? "443" : "80");
   const metrics = useMetrics(project);
   const active = project.state === "ready";
   const passed = project.events.find(
@@ -380,6 +383,7 @@ export function ProjectOverview({
               {active ? project.region : STATES[project.state].meaning}
             </p>
           )}
+          {active && !error && <ProtectionSummary projectRef={project.ref} />}
           <ul className="project-facts">
             <Fact
               label="Status"
@@ -397,7 +401,7 @@ export function ProjectOverview({
                   <span className="sr-only">
                     {project.healthy} of {checks.length} running
                   </span>
-                  <ServiceDots services={checks} compact />
+                  <ServiceDots services={checks} compact lit={checks.length} />
                 </span>
               )}
             </Fact>
@@ -405,7 +409,7 @@ export function ProjectOverview({
               label="Region"
               icon={MapPinIcon}
               href={base + "&view=settings"}
-              hint="Every service of this project runs in Docker on this computer"
+              hint="Where the project services run"
             >
               {project.region}
             </Fact>
@@ -456,7 +460,7 @@ export function ProjectOverview({
         {connection && (
           <>
             <button onClick={() => setConnecting(true)}>
-              API port <strong>{new URL(connection.url).port}</strong>
+              API port <strong>{apiPort}</strong>
             </button>
             <Link
               href={base + "&connect=database&pool=session"}

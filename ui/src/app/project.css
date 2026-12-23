@@ -367,14 +367,14 @@
   width: 100%;
   max-width: 2280px;
   margin-inline: auto;
-  padding: clamp(30px, 2.9vw, 60px) clamp(28px, 3.55vw, 78px) 72px;
+  padding: clamp(24px, 2.1vw, 40px) clamp(24px, 3vw, 60px) 36px;
   container-type: inline-size;
   container-name: overview;
 }
 .overview-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: clamp(28px, 2.7cqw, 60px);
+  gap: clamp(24px, 2.15cqw, 48px);
   align-items: center;
 }
 .project-summary {
@@ -454,8 +454,8 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: clamp(16px, 2.1cqw, 44px);
-  row-gap: clamp(19px, 1.6cqw, 30px);
-  margin-top: clamp(25px, 2.1cqw, 42px);
+  row-gap: clamp(15px, 1.3cqw, 24px);
+  margin-top: clamp(18px, 1.6cqw, 30px);
 }
 .project-fact {
   display: flex;
@@ -468,7 +468,7 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: clamp(50px, 4.25cqw, 78px);
+  width: clamp(46px, 3.35cqw, 64px);
   aspect-ratio: 1;
   background: var(--card);
   border: 1px solid var(--border);
@@ -532,7 +532,7 @@ button.project-fact:hover .fact-symbol,
   display: flex;
   justify-content: center;
   align-items: center;
-  min-height: clamp(395px, 32.75cqw, 615px);
+  min-height: clamp(290px, 22cqw, 400px);
   height: 100%;
   min-width: 0;
   position: relative;
@@ -907,7 +907,7 @@ button.db-node:hover {
     display: none;
   }
   .database-map {
-    min-height: 366px;
+    min-height: 290px;
   }
 }
 @container overview (max-width:1000px) {
@@ -940,8 +940,8 @@ button.db-node:hover {
     gap: 27px;
   }
   .database-map {
-    min-height: 258px;
-    padding: 54px 20px;
+    min-height: 216px;
+    padding: 54px 20px 28px;
   }
   .project-facts {
     gap: 20px;

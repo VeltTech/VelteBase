@@ -170,7 +170,7 @@ export function RecoveryKeyPanel({
   }
 
   const where = !keys.ready
-    ? "No recovery key has been set up. Backups cannot be made until one is."
+    ? "Backups require a confirmed recovery key."
     : keys.lent
       ? `Recovery sets are sealed for key ${keys.key}. Its reading key is on this computer for the restore that is running, and is taken off again when that ends.`
       : keys.identityHere
@@ -181,7 +181,10 @@ export function RecoveryKeyPanel({
     <Section
       id="recovery-key"
       title="Recovery key"
-      about="Recovery sets are sealed so that only the recovery kit can open them. The kit is a small file. Keep it off this computer and away from the backups, in more than one place."
+      about={keys.ready
+        ? "Keep copies of your recovery kit away from this server and your backups."
+        : "First, download your recovery kit. Confirm the saved file here to enable backups. Keep copies off this server, separate from your backups."
+      }
       action={
         owner && !draft && !asking ? (
           keys.ready ? (
