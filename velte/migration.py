@@ -825,7 +825,7 @@ ENCRYPT = (
 )
 
 
-def vault_secrets(src, dst, moved=None, say=print):
+def vault_secrets(src, writer, moved=None, say=print):
     """Copy every secret in the source's vault, named or not, with the id it
     has there. Apps keep a secret's id in their own rows (a card number, an
     account number) and read the value back by that id; functions read keys
@@ -835,7 +835,8 @@ def vault_secrets(src, dst, moved=None, say=print):
     write the vault's table: the database's administrator. A value
     that is just the source project's address becomes this project's, so a
     job that calls the project calls this one. Names are said; values never
-    are. Returns how many were copied."""
+    are. `writer` opens that connection, only when there is something to copy.
+    Returns how many were copied."""
     readable = (
         "SELECT CASE WHEN to_regclass('vault.decrypted_secrets') IS NULL THEN false"
         " ELSE has_table_privilege(to_regclass('vault.decrypted_secrets'), 'SELECT') END"
@@ -856,6 +857,11 @@ def vault_secrets(src, dst, moved=None, say=print):
     ).fetchall()
     if not rows:
         return 0
+    with writer() as dst:
+        return _write_vault(dst, rows, writable, moved, say)
+
+
+def _write_vault(dst, rows, writable, moved, say):
     if not scalar(dst, writable):
         raise ImportIssue(
             "The source keeps secrets in its vault and this project's vault cannot take them. No changes made."
@@ -901,9 +907,20 @@ def vault_secrets(src, dst, moved=None, say=print):
 
 def administrator(address):
     """The destination's address as the database's own administrator, who
-    alone may write the vault's table with a chosen id."""
+    alone may write the vault's table with a chosen id. Only a project on
+    this computer: never a cloud address."""
+    if address.get("host") != "127.0.0.1" or not str(address.get("user", "")).startswith("postgres."):
+        raise ImportIssue("The vault can only be written in the Velte project on this computer.")
     tenant = address["user"].split(".", 1)[1]
     return address | {"user": "supabase_admin." + tenant}
+
+
+def open_vault(address):
+    if not address:
+        raise ImportIssue("The source keeps secrets in its vault and this import has no way to write them here.")
+    if address.get("host") != "127.0.0.1" or not str(address.get("user", "")).startswith("supabase_admin."):
+        raise ImportIssue("The vault can only be written in the Velte project on this computer.")
+    return psycopg.connect(**address)
 
 
 def scheduled_jobs(src, dst, say=print):
@@ -959,7 +976,7 @@ def quiet_progress(phase, completed=0, total=0, item=None):
     """The terminal and standalone callers already get the text log."""
 
 
-def restore(src, dst, plan, address, say=print, progress=quiet_progress, moved=None):
+def restore(src, dst, plan, address, say=print, progress=quiet_progress, moved=None, vault_address=None):
     """Caller owns both transactions. Any error must roll the destination back."""
     progress("schema")
     binary = client(plan.major)
@@ -1037,8 +1054,9 @@ def restore(src, dst, plan, address, say=print, progress=quiet_progress, moved=N
             "Default privileges differ. Review the source and local roles before retrying."
         )
     service_rules(src, dst, plan)
-    with psycopg.connect(**administrator(address)) as vault:
-        vault_secrets(src, vault, moved, say=say)
+    # `address` is the source's (it is what pg_dump reads). The vault is
+    # written through the destination's own administrator, never the source.
+    vault_secrets(src, lambda: open_vault(vault_address), moved, say=say)
     scheduled_jobs(src, dst, say=say)
     progress("verify", 0, len(expected))
     for checked, (table, count) in enumerate(expected.items(), 1):
@@ -1171,7 +1189,8 @@ def run_import(store, args, operator=None):
                     here = config.get("SUPABASE_PUBLIC_URL") or config.get("API_EXTERNAL_URL")
                     moved = (f"https://{args.source}.supabase.co", here.rstrip("/")) if here else None
                     count = restore(
-                        src, dst, plan, address, say=say, progress=progress, moved=moved
+                        src, dst, plan, address, say=say, progress=progress, moved=moved,
+                        vault_address=administrator(destination(project, config)),
                     )
                     stage = "committing the verified copy"
                     progress("commit")

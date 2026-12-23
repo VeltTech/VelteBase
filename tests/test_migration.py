@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 """Safety checks for the operator-only importer. No cloud connections or credentials."""
 
 from contextlib import redirect_stdout
@@ -493,7 +494,7 @@ class Vault(TestCase):
             (self.CARD, None, "", "GHA-000000000-0"),
         ])
         said = []
-        copied = m.vault_secrets(src, dst, (self.CLOUD, self.HERE), say=said.append)
+        copied = m.vault_secrets(src, lambda: nullcontext(dst), (self.CLOUD, self.HERE), say=said.append)
         self.assertEqual(copied, 3)
         insert = "INSERT INTO vault.secrets (id, name, description, secret) VALUES (%s, %s, %s, %s)"
         update = m.ENCRYPT
@@ -522,7 +523,7 @@ class Vault(TestCase):
                     present=present,
                 )
                 with self.assertRaises(m.ImportIssue) as stop:
-                    m.vault_secrets(src, dst, say=lambda *_: None)
+                    m.vault_secrets(src, lambda: nullcontext(dst), say=lambda *_: None)
                 self.assertNotIn("test-only-value", str(stop.exception))
                 self.assertNotIn("GHA-", str(stop.exception))
                 self.assertEqual(dst.ran, [])
@@ -530,7 +531,7 @@ class Vault(TestCase):
     def test_a_value_that_does_not_read_back_stops_the_copy(self):
         src, dst = self.pair([(self.CARD, None, "", "GHA-000000000-0")], reads_back=False)
         with self.assertRaises(m.ImportIssue) as stop:
-            m.vault_secrets(src, dst, say=lambda *_: None)
+            m.vault_secrets(src, lambda: nullcontext(dst), say=lambda *_: None)
         self.assertNotIn("GHA-", str(stop.exception))
 
     def test_the_vault_is_written_as_the_administrator(self):
@@ -538,10 +539,35 @@ class Vault(TestCase):
         self.assertEqual(m.administrator(address)["user"], "supabase_admin.abc123")
         self.assertEqual(address["user"], "postgres.abc123")
 
+    def test_the_vault_is_never_written_through_the_cloud(self):
+        # restore() is handed the source's address for pg_dump; the vault
+        # step must not be able to use it.
+        cloud = {"user": "postgres.abcdefghijklmnopqrst", "host": "aws-0-eu-west-2.pooler.supabase.com"}
+        with self.assertRaises(m.ImportIssue):
+            m.administrator(cloud)
+        with self.assertRaises(m.ImportIssue):
+            m.open_vault(cloud | {"user": "supabase_admin.abcdefghijklmnopqrst"})
+        with self.assertRaises(m.ImportIssue):
+            m.open_vault(None)
+
+    def test_nothing_is_opened_when_there_is_nothing_to_copy(self):
+        src = Fake({"to_regclass('vault.decrypted_secrets')": [(True,)], "FROM vault.decrypted_secrets": []})
+        def refuse():
+            raise AssertionError("opened the vault with nothing to copy")
+        self.assertEqual(m.vault_secrets(src, refuse, say=lambda *_: None), 0)
+
+    def test_the_import_writes_the_vault_through_the_destination(self):
+        # Where run_import calls restore(): the vault address comes from the
+        # destination, never from the source address restore() reads.
+        import inspect
+        text = inspect.getsource(m.run_import)
+        self.assertIn("vault_address=administrator(destination(project, config))", text)
+        self.assertNotIn("administrator(address)", inspect.getsource(m.restore))
+
     def test_a_source_without_a_vault_is_fine(self):
         src = Fake({"to_regclass('vault.decrypted_secrets')": [(False,)]})
         dst = Fake({})
-        self.assertEqual(m.vault_secrets(src, dst, say=lambda *_: None), 0)
+        self.assertEqual(m.vault_secrets(src, lambda: nullcontext(dst), say=lambda *_: None), 0)
         self.assertEqual(dst.ran, [])
 
 
