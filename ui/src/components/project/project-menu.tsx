@@ -33,8 +33,9 @@ export function ProjectMenu({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  // A branch needs its production name even when the menu is shut.
   const listed = usePoll(
-    "search-projects",
+    open || parent ? "search-projects" : null,
     () => api<ProjectSummary[]>("projects"),
     30000,
   );
@@ -61,7 +62,7 @@ export function ProjectMenu({
         setOpen(value);
         if (value) {
           setQuery("");
-          void listed.refresh();
+          if (parent) void listed.refresh();
         }
       }}
     >

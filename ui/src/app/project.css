@@ -277,6 +277,34 @@
   color: var(--foreground);
   font-weight: 500;
 }
+/* Respond on press, then keep the chosen tool highlighted during sign-in. */
+.rail-item[aria-busy="true"],
+.rail-item:has(> .activity),
+.rail-item:not([aria-disabled]):active,
+.settings-tabs a:active {
+  background: var(--rail-active);
+  color: var(--foreground);
+  transition-duration: 0ms;
+}
+.rail-item[aria-busy="true"] {
+  cursor: progress;
+}
+.rail-item[aria-busy="true"] .rail-tip {
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rail-item:not([aria-disabled]):active,
+  .settings-tabs a:active {
+    scale: 0.97;
+  }
+  .tool-progress {
+    animation: tool-arrival 160ms cubic-bezier(.2,.75,.3,1);
+  }
+  @keyframes tool-arrival {
+    from { transform: translateY(-5px) scale(.97); }
+    to { transform: translateY(0) scale(1); }
+  }
+}
 .rail-item[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.45;

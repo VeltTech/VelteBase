@@ -1,4 +1,4 @@
-import type { Project } from "@/lib/api";
+import { dockerUnavailable, type Project } from "@/lib/api";
 import {
   PAIR_FAILED,
   PAIR_OK,
@@ -46,7 +46,7 @@ export function readProgress(project: Project, stale = false): Progress {
   const reached = seen.lastIndexOf(true);
   const passed = project.state === "ready" || messages.includes(PASSED);
   const building = project.state === "provisioning";
-  const blocked = stale || !project.host.worker || !project.host.docker;
+  const blocked = stale || !project.host.worker || dockerUnavailable(project.host);
 
   const steps: Step[] = STAGES.map((stage, index) => {
     let status: StepStatus = "pending";

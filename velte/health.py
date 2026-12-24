@@ -3,11 +3,14 @@
 import os
 import time
 from contextlib import contextmanager
+from pathlib import Path
 from threading import Event, Thread
 
 from .runtime import (
     CONFIG_ERROR,
     PIN,
+    DOCKER_TIMEOUT,
+    PendingDocker,
     ProvisionError,
     directory,
     docker_snapshot,
@@ -52,12 +55,36 @@ def worker_online(root):
     return False
 
 
-def host_status(root, *, force=False):
+def host_resources():
+    """Small, owner-only Linux host summary. Other platforms omit it."""
     try:
-        snapshot, reason = docker_snapshot(force=force), None
+        memory = {}
+        for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+            name, _, value = line.partition(":")
+            if name in ("MemAvailable", "MemTotal"):
+                memory[name] = int(value.split()[0]) // 1024
+        return dict(cpus=os.cpu_count(), load=round(os.getloadavg()[0], 2),
+                    availableMiB=memory["MemAvailable"], totalMiB=memory["MemTotal"])
+    except (AttributeError, OSError, ValueError, IndexError, KeyError):
+        return None
+
+
+def host_status(root, *, force=False, background=False):
+    extra = {}
+    try:
+        snapshot, reason = docker_snapshot(force=force, background=background), None
+    except PendingDocker as exc:
+        snapshot = exc.snapshot
+        reason = str(exc) if snapshot is None else None
+        extra["dockerStatus"] = "checking" if snapshot is None else "delayed"
+        if exc.confirmed is not None:
+            extra["lastConfirmed"] = exc.confirmed
     except ProvisionError as exc:
         snapshot, reason = None, str(exc)
+        if reason == DOCKER_TIMEOUT:
+            extra["dockerStatus"] = "timeout"
     return {
+        **extra,
         "docker": snapshot is not None,
         "reason": reason,
         "worker": worker_online(root),

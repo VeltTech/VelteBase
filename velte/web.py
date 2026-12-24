@@ -29,7 +29,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from . import second
 from .agent import Project as Agent, Refused
 from .store import console_sessions, events, import_checks, orgs, projects, users
-from .health import host_status, report
+from .health import host_resources, host_status, report
 from .importing import Busy, Imports
 from . import pooling
 from . import apikeys, authdata, branches, notices, recoveryweb, schedule, signin
@@ -886,7 +886,9 @@ def app_for(store, *, second_required=False, public_address=None):
                 .all()
             )
             positions = queue_positions(con)
-        host, snapshot = host_status(store.root)
+        host, snapshot = host_status(store.root, background=True)
+        if g.member["role"] == "owner" and (resources := host_resources()):
+            host["resources"] = resources
         # While an installation is being recovered, every page says so.
         host["recovery"] = (store.root / "recovery-mode").is_file()
         return jsonify(
@@ -1025,7 +1027,7 @@ def app_for(store, *, second_required=False, public_address=None):
             # database import has rolled out of the recent activity list.
             imports = transfer_history(con, p["id"]) if g.member["role"] == "owner" else []
             review = review_for(con, imports) if imports else None
-        host, snapshot = host_status(store.root)
+        host, snapshot = host_status(store.root, background=True)
         item = observed(p, host, snapshot, positions, detail=True)
         item["events"] = history
         if imports:
@@ -1154,7 +1156,7 @@ def app_for(store, *, second_required=False, public_address=None):
             p = store.access(con, g.member, ref)
         if not p:
             abort(404)
-        host, snapshot = host_status(store.root)
+        host, snapshot = host_status(store.root, background=True)
         return jsonify(report(store.root, p, host, snapshot))
 
     @app.post("/api/projects/<ref>/studio")

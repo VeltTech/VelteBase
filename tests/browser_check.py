@@ -247,9 +247,12 @@ with tempfile.TemporaryDirectory() as folder:
 
     engine = {}
     docker_available = True
+    docker_delayed = False
     worker_active = True
 
     def snapshot(**kwargs):
+        if docker_delayed and kwargs.get("background"):
+            raise health.PendingDocker((0, 1800000000, engine))
         if not docker_available:
             raise ProvisionError("Docker is unavailable. Start Docker Desktop with the Linux engine.")
         return engine
@@ -313,6 +316,7 @@ with tempfile.TemporaryDirectory() as folder:
         return dict(services=[dict(name=k, label=v) for k, v in labels.items()],
                     lines=rows[:limit], cut=False, searched=0, unread=[], checksHidden=hidden)
 
+    web.host_resources = lambda: dict(cpus=2, load=1.25, availableMiB=1850, totalMiB=7936)
     web.readings = fixture_readings
     web.Agent.recent_logs = fixture_logs
     health.docker_snapshot = snapshot
@@ -624,6 +628,16 @@ with tempfile.TemporaryDirectory() as folder:
                 docker_available = True
                 main.get_by_role("button", name="Refresh status").click()
                 expect(main.get_by_text("11 of 11 healthy")).to_be_visible()
+
+                # A delayed reading keeps the last service bars and says when they were read.
+                docker_delayed = True
+                main.get_by_role("button", name="Refresh status").click()
+                expect(main.get_by_text("Rechecking Docker.", exact=False)).to_be_visible()
+                expect(strip.locator('[data-state="healthy"]')).to_have_count(11)
+                expect(main.get_by_text("Service health is unverified")).to_have_count(0)
+                docker_delayed = False
+                main.get_by_role("button", name="Refresh status").click()
+                expect(main.get_by_text("Rechecking Docker.", exact=False)).to_have_count(0)
 
                 # Connect holds everything an application needs.
                 page.get_by_role("button", name="Connect", exact=True).click()
@@ -1222,6 +1236,36 @@ with tempfile.TemporaryDirectory() as folder:
                 page.go_back()
                 expect(healthy).to_be_visible()
 
+                # Hold the server reply. Feedback must appear on the click itself.
+                held = []
+                studio_path = "**/api/projects/*/studio"
+                page.route(studio_path, lambda route: held.append(route))
+                tables = nav.get_by_role("button", name=re.compile("^Table Editor"))
+                with page.expect_request(studio_path):
+                    tables.click()
+                expect(tables).to_have_attribute("aria-busy", "true")
+                expect(tables.locator("svg.activity")).to_be_visible()
+                expect(toast("Opening Table Editor")).to_be_visible()
+                tables.click()
+                shot(page, "09-opening-table-editor")
+                assert len(held) == 1, "Repeated clicks must share a single sign-in"
+                held[0].fulfill(status=409, json={"error": "Studio is still starting."})
+                expect(toast("Studio is still starting.")).to_be_visible()
+                expect(tables).not_to_have_attribute("aria-busy", "true")
+                expect(toast("Opening Table Editor")).to_have_count(0)
+                problems[:] = [problem for problem in problems if "409" not in problem]
+                # Navigating away cancels a slow handoff, even when activated by keyboard.
+                with page.expect_request(studio_path):
+                    tables.press("Enter")
+                expect(toast("Opening Table Editor")).to_be_visible()
+                nav.get_by_role("link", name=re.compile("^Logs")).click()
+                expect(toast("Opening Table Editor")).to_have_count(0)
+                held[-1].fulfill(json={"open": gateway + "/velte-studio/enter"})
+                page.unroute(studio_path)
+                expect(page).to_have_url(re.compile("view=logs"))
+                page.go_back()
+                expect(healthy).to_be_visible()
+
                 # Database tools open Studio in this same tab, already signed
                 # in: nobody is asked for a second password, no tab is added,
                 # and the browser's Back button returns to the console.
@@ -1370,7 +1414,17 @@ with tempfile.TemporaryDirectory() as folder:
                 expect(main.get_by_text("2 projects: 1 ready, 1 failed.")).to_be_visible()
                 expect(main.get_by_role("link", name=re.compile("Fleet Demo"))).to_be_visible()
                 expect(main.locator('[data-service-meter] [data-state="healthy"]')).to_have_count(11)
+                expect(main.get_by_text("1 min load 1.25")).to_be_visible()
+                assert "11 of 11 services healthy" in main.inner_text()
+                assert "0 of 11 services healthy" not in main.inner_text()
                 shot(page, "13-projects")
+                docker_delayed = True
+                main.get_by_role("button", name="Refresh", exact=True).click()
+                expect(main.get_by_text("Retrying…", exact=True)).to_be_visible()
+                expect(main.get_by_text("11 of 11 services healthy")).to_be_visible()
+                expect(main.get_by_text("Project operations are unavailable")).to_have_count(0)
+                shot(page, "13a-services-delayed")
+                docker_delayed = False
                 docker_available = False
                 main.get_by_role("button", name="Refresh", exact=True).click()
                 expect(main.get_by_text("Project operations are unavailable")).to_be_visible()

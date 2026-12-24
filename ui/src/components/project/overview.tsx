@@ -401,7 +401,7 @@ export function ProjectOverview({
                   <span className="sr-only">
                     {project.healthy} of {checks.length} running
                   </span>
-                  <ServiceDots services={checks} compact lit={checks.length} />
+                  <ServiceDots services={checks} compact />
                 </span>
               )}
             </Fact>

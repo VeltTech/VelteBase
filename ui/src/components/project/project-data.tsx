@@ -1,6 +1,14 @@
 "use client";
 
-import { createContext, use, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  use,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useSession } from "@/components/session";
 import { useToast } from "@/components/toast";
@@ -27,6 +35,8 @@ interface ProjectData {
   setConnecting: (open: boolean) => void;
   /** Why the database tools cannot be opened right now, or "" when they can. */
   toolsBlocked: string;
+  opening: string | null;
+  cancelOpening: () => void;
   /** Open a Studio page (see STUDIO), already signed in. */
   openStudio: (path: string) => Promise<void>;
 }
@@ -41,6 +51,8 @@ const ProjectContext = createContext<ProjectData>({
   connecting: false,
   setConnecting: () => {},
   toolsBlocked: "",
+  opening: null,
+  cancelOpening: () => {},
   openStudio: async () => {},
 });
 
@@ -52,14 +64,19 @@ export const useProject = () => use(ProjectContext);
  */
 export function ProjectDataProvider({ children }: { children: ReactNode }) {
   const onProject = /^\/project(\.html)?\/?$/.test(usePathname());
-  const asked = useSearchParams().get("ref");
+  const query = useSearchParams();
+  const asked = query.get("ref");
+  const view = query.get("view");
   const ref = (onProject && asked) || "";
   const valid = /^[0-9a-f]{1,24}$/.test(ref);
 
   const project = usePoll(
     valid ? "project:" + ref : null,
     () => api<Project>("projects/" + ref),
-    (data) => (!data || BUILDING.includes(data.state) ? 2000 : 5000),
+    (data) => {
+      if (data?.host.dockerStatus === "checking") return 1500;
+      return !data || BUILDING.includes(data.state) ? 2000 : 5000;
+    },
   );
   const services = project.error
     ? {
@@ -80,32 +97,79 @@ export function ProjectDataProvider({ children }: { children: ReactNode }) {
         ? "Check the project overview before opening database tools"
         : "";
 
+  const [opening, setOpening] = useState<string | null>(null);
+  const request = useRef<{
+    path: string;
+    controller: AbortController;
+    timer: number;
+  } | null>(null);
+
+  const cancelOpening = useCallback(() => {
+    const current = request.current;
+    if (!current) return;
+    request.current = null;
+    current.controller.abort();
+    window.clearTimeout(current.timer);
+    setOpening(null);
+  }, []);
+
+  useEffect(() => {
+    // Back may restore an old document with the spinner still visible.
+    const onShow = (event: PageTransitionEvent) => {
+      if (event.persisted) cancelOpening();
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => {
+      window.removeEventListener("pageshow", onShow);
+      cancelOpening();
+    };
+  }, [ref, view, cancelOpening]);
+
   async function openStudio(path: string) {
+    if (request.current?.path === path) return;
     if (toolsBlocked) {
       notify(toolsBlocked + ".", "bad");
       return;
     }
-    // Request credentials only in response to a user gesture, after the
-    // server has rechecked permissions, state and live service availability.
-    let granted: StudioAccess;
+    cancelOpening();
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (request.current?.controller !== controller) return;
+      cancelOpening();
+      notify("Studio is taking too long to open. Please try again.", "bad");
+    }, 30000);
+    request.current = { path, controller, timer };
+    setOpening(path);
+    let navigating = false;
     try {
-      granted = await api<StudioAccess>(`projects/${ref}/studio`, { post: {} });
+      // The server rechecks permissions and live health for each handoff.
+      const granted = await api<StudioAccess>(`projects/${ref}/studio`, {
+        post: {},
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      navigating = enterStudio(path, granted);
     } catch (caught) {
-      notify(
-        caught instanceof ApiError
-          ? caught.message
-          : "Studio did not open. Try again.",
-        "bad",
-      );
-      return;
+      if (!controller.signal.aborted) {
+        notify(
+          caught instanceof ApiError ? caught.message : "Studio did not open. Try again.",
+          "bad",
+        );
+      }
+    } finally {
+      // A same-tab navigation remains busy until the browser switches pages.
+      if (!navigating && request.current?.controller === controller) cancelOpening();
     }
+  }
+
+  function enterStudio(path: string, granted: StudioAccess): boolean {
     if (granted.open) {
       // Through the domain, Studio is at the project's own address, behind
       // this console's sign-in. The ticket works once, within a minute.
       const entry = new URL(granted.open);
       entry.searchParams.set("to", path);
       window.location.assign(entry.toString());
-      return;
+      return true;
     }
     if (granted.entry) {
       // The project's gateway takes the sign-in and passes the browser on to
@@ -118,7 +182,7 @@ export function ProjectDataProvider({ children }: { children: ReactNode }) {
       entry.username = granted.username ?? "";
       entry.password = granted.password ?? "";
       window.location.assign(entry.toString());
-      return;
+      return true;
     }
     // A project whose gateway has not been updated yet has no such route.
     // There the sign-in can only be handed over by steering a second tab.
@@ -130,14 +194,14 @@ export function ProjectDataProvider({ children }: { children: ReactNode }) {
         "The browser blocked the Studio tab. Allow pop-ups for this page and try again.",
         "bad",
       );
-      return;
+      return false;
     }
     const target = new URL(path, granted.url).toString();
     tab.focus();
     if (!isBlank(tab)) {
       // Studio is already showing there, so the browser is signed in.
       tab.location.replace(target);
-      return;
+      return false;
     }
     // Sign the browser in with one small request that carries the sign-in in
     // its address, then load Studio from a clean address. Studio must never
@@ -157,6 +221,7 @@ export function ProjectDataProvider({ children }: { children: ReactNode }) {
         tab.location.replace(target);
       }
     }, 40);
+    return false;
   }
   const name = project.data?.name;
   useEffect(() => {
@@ -182,6 +247,8 @@ export function ProjectDataProvider({ children }: { children: ReactNode }) {
     connecting,
     setConnecting,
     toolsBlocked,
+    opening,
+    cancelOpening,
     openStudio,
   };
   return <ProjectContext value={value}>{children}</ProjectContext>;
@@ -217,6 +284,19 @@ export const STUDIO = {
   observability: "/project/default/observability/query-performance",
   integrations: "/project/default/integrations",
 } as const;
+
+export const STUDIO_TOOLS = [
+  ["Table Editor", STUDIO.tables],
+  ["SQL Editor", STUDIO.sql],
+  ["Database", STUDIO.database],
+  ["Authentication", STUDIO.auth],
+  ["Storage", STUDIO.storage],
+  ["Edge Functions", STUDIO.functions],
+  ["Realtime", STUDIO.realtime],
+  ["Advisors", STUDIO.advisors],
+  ["Observability", STUDIO.observability],
+  ["Integrations", STUDIO.integrations],
+];
 
 /**
  * Open one of the project's database tools, already signed in. Studio has

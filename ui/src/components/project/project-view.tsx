@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { PendingIcon } from "@/components/navigation-feedback";
+import { HealthDelay } from "@/components/projects/host-panel";
 import { useRouter, useSearchParams } from "next/navigation";
 import { PauseIcon, PlayIcon, TrashIcon } from "@phosphor-icons/react";
 import { ActionButton, CopyButton, Notice, Section } from "@/components/bits";
@@ -101,7 +103,10 @@ function SettingsTabs({ current }: { current: SettingsPage }) {
           aria-current={current === page ? "page" : undefined}
           className={TAB}
         >
-          {label}
+          <span className="relative">
+            {label}
+            <PendingIcon className="absolute top-1/2 -right-3 size-3 -translate-y-1/2" />
+          </span>
         </Link>
       ))}
     </nav>
@@ -197,7 +202,13 @@ export function ProjectView() {
       </Notice>
     );
 
-  if (!project)
+  if (
+    !project ||
+    (project.host.dockerStatus === "checking" &&
+      project.state === "ready" &&
+      view === "overview" &&
+      !error)
+  )
     return (
       <>
         <div aria-hidden className="space-y-8">
@@ -273,6 +284,10 @@ export function ProjectView() {
     >
       {error.message}
     </Notice>
+  ) : project.host.dockerStatus === "delayed" ? (
+    <div className="mb-4">
+      <HealthDelay host={project.host} />
+    </div>
   ) : null;
 
   const panel = (

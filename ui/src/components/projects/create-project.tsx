@@ -20,6 +20,7 @@ import { Label } from "@/components/ui/label";
 import {
   api,
   ApiError,
+  dockerUnavailable,
   projectPath,
   type ProjectSummary,
   type Host,
@@ -121,7 +122,7 @@ export function CreateProject({
             </p>
           </div>
           <p className="rounded-lg bg-muted px-3 py-2.5 text-sm text-muted-foreground">
-            {host && (!host.worker || !host.docker)
+            {host && (!host.worker || dockerUnavailable(host))
               ? "The request will enter the queue. Setup begins once Docker and the project worker are online."
               : host?.template
                 ? "Each project uses separate containers and volumes on this computer. Pause unused projects to free memory."

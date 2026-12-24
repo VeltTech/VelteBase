@@ -15,7 +15,7 @@ import { Mark } from "@/components/mark";
 import { InstallApp } from "@/components/install-app";
 import { NotificationBell } from "@/components/notifications";
 import { useSession } from "@/components/session";
-import { useProject, STUDIO } from "@/components/project/project-data";
+import { useProject, STUDIO, STUDIO_TOOLS } from "@/components/project/project-data";
 import {
   Dialog,
   DialogContent,
@@ -29,19 +29,6 @@ import { BranchMenu } from "@/components/project/branch-menu";
 import { ProjectMenu } from "@/components/project/project-menu";
 import { usePoll } from "@/hooks/use-poll";
 import { api, projectPath, type ProjectSummary } from "@/lib/api";
-
-const tools = [
-  ["Table Editor", STUDIO.tables],
-  ["SQL Editor", STUDIO.sql],
-  ["Database", STUDIO.database],
-  ["Authentication", STUDIO.auth],
-  ["Storage", STUDIO.storage],
-  ["Edge Functions", STUDIO.functions],
-  ["Realtime", STUDIO.realtime],
-  ["Advisors", STUDIO.advisors],
-  ["Observability", STUDIO.observability],
-  ["Integrations", STUDIO.integrations],
-];
 
 function Finder({
   projectsOnly,
@@ -123,7 +110,7 @@ function Finder({
       rows:
         projectsOnly || toolsBlocked
           ? []
-          : tools
+          : STUDIO_TOOLS
               .filter(([name]) => name.toLowerCase().includes(needle))
               .map(([label, path]) => ({
                 label,

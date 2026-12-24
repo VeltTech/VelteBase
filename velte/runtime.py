@@ -13,7 +13,8 @@ import stat
 import subprocess
 import tempfile
 import time
-from threading import Lock
+from functools import lru_cache
+from threading import Condition, Thread
 from urllib.parse import urlsplit
 
 from filelock import FileLock, Timeout
@@ -1230,7 +1231,7 @@ def local_endpoint():
                     "{{.Endpoints.docker.Host}}",
                 ],
                 timeout=4,
-                error="Docker is unavailable. Install Docker Desktop and select a local Linux engine.",
+                error="Docker is unavailable. Check the Docker installation and select a local Linux engine.",
             )
             .decode(errors="replace")
             .strip()
@@ -1436,16 +1437,12 @@ SERVICE_LABELS = {
     "meta": "Database metadata",
     "imgproxy": "Image transforms",
 }
-_snapshot_lock = Lock()
-_snapshot = None
-DOCKER_OFFLINE = "Docker is unavailable. Start Docker Desktop with the Linux engine and wait for it to finish starting."
+DOCKER_OFFLINE = (
+    "Docker is unavailable. Start Docker Desktop with the Linux engine and wait for it to finish starting."
+    if os.name == "nt" else "Velte cannot reach the local Docker engine. Check its service and socket access."
+)
+DOCKER_TIMEOUT = "Docker took too long to report service health. Velte will retry automatically."
 CONFIG_ERROR = "The project configuration is incomplete. Restore its original .env and compose.yml from backup before starting it."
-
-
-def invalidate_snapshot():
-    global _snapshot
-    with _snapshot_lock:
-        _snapshot = None
 
 
 def parse_containers(raw):
@@ -1480,48 +1477,135 @@ def parse_containers(raw):
     return result
 
 
-def docker_snapshot(*, force=False):
-    """One short, shared check for all projects, including when the engine is down."""
-    global _snapshot
-    with _snapshot_lock:
-        if force or _snapshot is None or time.monotonic() - _snapshot[0] >= 4:
-            try:
-                endpoint = local_endpoint()
-                raw = command(
-                    [
-                        "docker",
-                        "--host",
-                        endpoint,
-                        "ps",
-                        "--all",
-                        "--filter",
-                        "label=com.docker.compose.project",
-                        "--format",
-                        '{{.Label "com.docker.compose.project"}}|'
-                        '{{.Label "com.docker.compose.service"}}|{{.State}}|{{.Status}}',
-                    ],
-                    timeout=5,
-                    error=DOCKER_OFFLINE,
-                    env={
-                        k: v
-                        for k, v in os.environ.items()
-                        if k not in ("DOCKER_CONTEXT", "DOCKER_HOST")
-                    },
-                )
-                _snapshot = (time.monotonic(), parse_containers(raw), None)
-            except ProvisionError as exc:
-                _snapshot = (time.monotonic(), {}, str(exc))
-        if _snapshot[2]:
-            raise ProvisionError(_snapshot[2])
-        return _snapshot[1]
+def _read_containers():
+    endpoint = local_endpoint()
+    raw = command(
+        [
+            "docker",
+            "--host",
+            endpoint,
+            "ps",
+            "--all",
+            "--filter",
+            "label=com.docker.compose.project",
+            "--format",
+            '{{.Label "com.docker.compose.project"}}|'
+            '{{.Label "com.docker.compose.service"}}|{{.State}}|{{.Status}}',
+        ],
+        timeout=5,
+        error=DOCKER_OFFLINE,
+        env={
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("DOCKER_CONTEXT", "DOCKER_HOST")
+        },
+    )
+    return parse_containers(raw)
 
 
-def service_status(root, project, snapshot=None):
-    """Read expected services from this project, including missing containers."""
-    path = directory(root, project)
-    manifest = path / "compose.yml"
-    if not manifest.is_file():
-        return None
+class PendingDocker(ProvisionError):
+    """A display-only reading. Never use this to authorise a project operation."""
+
+    def __init__(self, last=None):
+        super().__init__("Checking Docker service health…")
+        self.snapshot = last[2] if last else None
+        self.confirmed = last[1] if last else None
+
+
+class _DockerCache:
+    """Share one local probe without holding a lock across either Docker command."""
+
+    def __init__(self):
+        self.lock = Condition()
+        self.busy = False
+        self.generation = 0
+        self.success = None  # monotonic time, wall time, service states
+        self.failure = None  # monotonic time, safe reason
+
+    def clear(self):
+        with self.lock:
+            self.generation += 1
+            self.success = self.failure = None
+
+    def refresh(self, generation):
+        error = None
+        data = None
+        try:
+            data = _read_containers()
+        except ProvisionError as exc:
+            error = DOCKER_TIMEOUT if isinstance(exc.__cause__, subprocess.TimeoutExpired) else str(exc)
+        finally:
+            with self.lock:
+                self.busy = False
+                self.lock.notify_all()
+                if generation == self.generation:
+                    now = time.monotonic()
+                    if error is not None:
+                        # Only one transient failure may keep the last reading.
+                        if self.failure or error not in (DOCKER_OFFLINE, DOCKER_TIMEOUT):
+                            self.success = None
+                        self.failure = (now, error)
+                    elif data is not None:
+                        self.success = (now, int(time.time()), data)
+                        self.failure = None
+
+    def display(self):
+        age = time.monotonic() - self.success[0] if self.success else None
+        if age is not None and age <= 25:
+            if self.failure or age > 12:
+                raise PendingDocker(self.success)
+            return self.success[2]
+        if self.failure:
+            raise ProvisionError(self.failure[1])
+        raise PendingDocker()
+
+    def get(self, force, background):
+        while True:
+            with self.lock:
+                latest = self.failure or self.success
+                ttl = 8 if background and not self.failure else 4
+                fresh = latest and time.monotonic() - latest[0] < ttl
+                if background:
+                    if not fresh and not self.busy:
+                        self.busy = True
+                        try:
+                            Thread(target=self.refresh, args=(self.generation,), daemon=True).start()
+                        except RuntimeError as exc:
+                            self.busy = False
+                            raise ProvisionError("Unable to start the Docker health check.") from exc
+                    if not latest:
+                        # Allow a quick first result, but never queue behind a slow CLI.
+                        self.lock.wait_for(lambda: not self.busy, timeout=0.12)
+                    return self.display()
+                if not force and fresh:
+                    if self.failure:
+                        raise ProvisionError(self.failure[1])
+                    return self.success[2]
+                if self.busy:
+                    self.lock.wait()
+                    continue
+                generation = self.generation
+                self.busy = True
+            self.refresh(generation)
+            force = False
+
+
+_docker = _DockerCache()
+
+
+def invalidate_snapshot():
+    _docker.clear()
+    _expected_services.cache_clear()
+
+
+def docker_snapshot(*, force=False, background=False):
+    """Commands require a current result. Only passive screens may use the last sample."""
+    return _docker.get(force, background and not force)
+
+
+@lru_cache(maxsize=128)
+def _expected_services(manifest, stamp):
+    """Cache only service names, keyed by the identity and version of the file."""
     try:
         declared = yaml.safe_load(manifest.read_text(encoding="utf8"))
         services = declared["services"]
@@ -1534,9 +1618,21 @@ def service_status(root, project, snapshot=None):
         names = list(services)
     except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as exc:
         raise ProvisionError(CONFIG_ERROR) from exc
-    seen = (docker_snapshot() if snapshot is None else snapshot).get(project["ref"], {})
     order = list(SERVICE_LABELS)
-    names.sort(key=lambda n: order.index(n) if n in order else len(order))
+    return tuple(sorted(names, key=lambda n: order.index(n) if n in order else len(order)))
+
+
+def service_status(root, project, snapshot=None):
+    """Read expected services from this project, including missing containers."""
+    manifest = directory(root, project) / "compose.yml"
+    try:
+        st = manifest.stat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ProvisionError(CONFIG_ERROR) from exc
+    names = _expected_services(manifest, (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino))
+    seen = (docker_snapshot() if snapshot is None else snapshot).get(project["ref"], {})
     result = [
         dict(
             name=name,

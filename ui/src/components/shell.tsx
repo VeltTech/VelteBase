@@ -29,12 +29,13 @@ import {
   type Icon,
 } from "@phosphor-icons/react";
 import { ProjectHeader } from "@/components/project/project-header";
-import { StatusBadge } from "@/components/bits";
+import { Spinner, StatusBadge } from "@/components/bits";
+import { PendingIcon } from "@/components/navigation-feedback";
 import { Mark } from "@/components/mark";
 import { InstallApp } from "@/components/install-app";
 import { NotificationBell } from "@/components/notifications";
 import { ConnectDetails, type ConnectTab } from "@/components/project/connect";
-import { STUDIO, useProject } from "@/components/project/project-data";
+import { STUDIO, STUDIO_TOOLS, useProject } from "@/components/project/project-data";
 import { useSession } from "@/components/session";
 import { Button } from "@/components/ui/button";
 import {
@@ -148,13 +149,17 @@ function PageLink({
   rail?: boolean;
   children: ReactNode;
 }) {
+  const { cancelOpening } = useProject();
   return (
     <Link
       href={href}
+      onNavigate={cancelOpening}
       aria-current={current ? "page" : undefined}
       className={rail ? "rail-item" : cn(ITEM, current && CURRENT)}
     >
-      <Glyph aria-hidden className={rail ? undefined : "size-4 shrink-0"} />
+      <PendingIcon>
+        <Glyph aria-hidden className={rail ? undefined : "size-4 shrink-0"} />
+      </PendingIcon>
       <NavText>{children}</NavText>
     </Link>
   );
@@ -165,7 +170,7 @@ function ToolLink({
   icon: Glyph,
   why,
   current = false,
-  onOpen,
+  path,
   children,
 }: {
   icon: Icon;
@@ -173,19 +178,22 @@ function ToolLink({
   why: string;
   /** One of Velte's own pages that belongs to this tool is open. */
   current?: boolean;
-  onOpen: () => void;
+  path: string;
   children: ReactNode;
 }) {
+  const { opening, openStudio } = useProject();
+  const busy = opening === path;
   return (
     <button
       type="button"
+      aria-busy={busy || undefined}
       aria-current={current ? "page" : undefined}
       aria-disabled={why ? true : undefined}
       title={why || undefined}
-      onClick={onOpen}
+      onClick={() => openStudio(path)}
       className="rail-item"
     >
-      <Glyph aria-hidden />
+      {busy ? <Spinner /> : <Glyph aria-hidden />}
       <NavText>{children}</NavText>
     </button>
   );
@@ -198,6 +206,9 @@ function Group({ children }: { children: ReactNode }) {
     </div>
   );
 }
+
+const TOOL_NAMES = new Map(STUDIO_TOOLS.map(([label, path]) => [path, label]));
+TOOL_NAMES.set(STUDIO.api, "Data API");
 
 export function Shell({ children }: { children: ReactNode }) {
   const here = clean(usePathname());
@@ -218,7 +229,7 @@ export function Shell({ children }: { children: ReactNode }) {
     connecting,
     setConnecting,
     toolsBlocked: why,
-    openStudio,
+    opening,
   } = useProject();
 
   const inProject = here === "/project" && valid;
@@ -242,14 +253,14 @@ export function Shell({ children }: { children: ReactNode }) {
         <ToolLink
           icon={TableIcon}
           why={why}
-          onOpen={() => openStudio(STUDIO.tables)}
+          path={STUDIO.tables}
         >
           Table Editor
         </ToolLink>
         <ToolLink
           icon={TerminalWindowIcon}
           why={why}
-          onOpen={() => openStudio(STUDIO.sql)}
+          path={STUDIO.sql}
         >
           SQL Editor
         </ToolLink>
@@ -258,7 +269,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <ToolLink
           icon={DatabaseIcon}
           why={why}
-          onOpen={() => openStudio(STUDIO.database)}
+          path={STUDIO.database}
         >
           Database
         </ToolLink>
@@ -278,7 +289,7 @@ export function Shell({ children }: { children: ReactNode }) {
             icon={LockKeyIcon}
             why={why}
             current={view === "auth"}
-            onOpen={() => openStudio(STUDIO.auth)}
+            path={STUDIO.auth}
           >
             Authentication
           </ToolLink>
@@ -287,21 +298,21 @@ export function Shell({ children }: { children: ReactNode }) {
           icon={FolderSimpleIcon}
           why={why}
           current={view === "storage"}
-          onOpen={() => openStudio(STUDIO.storage)}
+          path={STUDIO.storage}
         >
           Storage
         </ToolLink>
         <ToolLink
           icon={LightningIcon}
           why={why}
-          onOpen={() => openStudio(STUDIO.functions)}
+          path={STUDIO.functions}
         >
           Edge Functions
         </ToolLink>
         <ToolLink
           icon={BroadcastIcon}
           why={why}
-          onOpen={() => openStudio(STUDIO.realtime)}
+          path={STUDIO.realtime}
         >
           Realtime
         </ToolLink>
@@ -310,14 +321,14 @@ export function Shell({ children }: { children: ReactNode }) {
         <ToolLink
           icon={LightbulbIcon}
           why={why}
-          onOpen={() => openStudio(STUDIO.advisors)}
+          path={STUDIO.advisors}
         >
           Advisors
         </ToolLink>
         <ToolLink
           icon={BinocularsIcon}
           why={why}
-          onOpen={() => openStudio(STUDIO.observability)}
+          path={STUDIO.observability}
         >
           Observability
         </ToolLink>
@@ -334,7 +345,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <ToolLink
           icon={PuzzlePieceIcon}
           why={why}
-          onOpen={() => openStudio(STUDIO.integrations)}
+          path={STUDIO.integrations}
         >
           Integrations
         </ToolLink>
@@ -418,6 +429,15 @@ export function Shell({ children }: { children: ReactNode }) {
       >
         Skip to content
       </a>
+      {opening && (
+        <div
+          role="status"
+          className="tool-progress pointer-events-none fixed top-16 left-1/2 z-[65] flex max-w-[92vw] -translate-x-1/2 items-center gap-2.5 rounded-full border bg-card/90 px-4 py-2.5 text-sm font-medium text-foreground shadow-lg backdrop-blur-xl"
+        >
+          <Spinner className="text-muted-foreground" />
+          <span className="truncate">Opening {TOOL_NAMES.get(opening) ?? "Studio"}…</span>
+        </div>
+      )}
       {inProject ? (
         <ProjectHeader />
       ) : (

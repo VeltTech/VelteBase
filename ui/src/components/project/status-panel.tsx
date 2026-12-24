@@ -16,7 +16,7 @@ import {
 } from "@/components/bits";
 import { Rich } from "@/components/rich";
 import { useNow } from "@/hooks/use-poll";
-import type { Project, ServiceReport } from "@/lib/api";
+import { dockerUnavailable, type Project, type ServiceReport } from "@/lib/api";
 import { advice } from "@/lib/advice";
 import { elapsed, parse } from "@/lib/format";
 import type { Progress } from "@/lib/progress";
@@ -95,7 +95,7 @@ export function StatusPanel({
     project.state === "provisioning" ||
     project.state === "pausing" ||
     project.state === "deleting";
-  if (waiting && (!project.host.worker || !project.host.docker)) {
+  if (waiting && (!project.host.worker || dockerUnavailable(project.host))) {
     return (
       <Frame
         tone="hold"

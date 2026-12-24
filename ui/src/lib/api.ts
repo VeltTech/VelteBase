@@ -14,9 +14,21 @@ export type LiveState = ProjectState | "unknown" | "stopped" | "degraded";
 
 export interface Host {
   docker: boolean;
+  dockerStatus?: "checking" | "delayed" | "timeout";
+  lastConfirmed?: number;
+  resources?: {
+    cpus: number | null;
+    load: number;
+    availableMiB: number;
+    totalMiB: number;
+  };
   worker: boolean;
   template: boolean;
   reason: string | null;
+}
+
+export function dockerUnavailable(host: Host) {
+  return !host.docker && host.dockerStatus !== "checking";
 }
 
 export interface Overview {
@@ -193,7 +205,7 @@ export async function api<T>(
     });
   } catch {
     throw new ApiError(
-      "Velte is not answering. Check that its window is still open on this computer.",
+      "Velte is taking too long to respond. Check your connection and try again.",
       0,
     );
   }

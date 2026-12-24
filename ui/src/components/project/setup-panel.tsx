@@ -12,7 +12,7 @@ import { useProject } from "@/components/project/project-data";
 import { ProgressSummary } from "@/components/project/progress-summary";
 import { Steps } from "@/components/project/steps";
 import { Button } from "@/components/ui/button";
-import type { Project } from "@/lib/api";
+import { dockerUnavailable, type Project } from "@/lib/api";
 import type { Progress } from "@/lib/progress";
 import { cn } from "@/lib/utils";
 import { REQUESTS } from "@/lib/vocabulary";
@@ -32,7 +32,7 @@ export function ProjectSetup({
   const [refreshing, setRefreshing] = useState(false);
   const failed = project.state === "failed";
   const waiting =
-    !project.host.worker || !project.host.docker || Boolean(error);
+    !project.host.worker || dockerUnavailable(project.host) || Boolean(error);
   const starting =
     project.events.find((e) => REQUESTS.includes(e.message))?.message ===
     "Start requested";

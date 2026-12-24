@@ -43,7 +43,7 @@ export function BranchMenu({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const listed = usePoll<Branches>(
-    `branches:${projectRef}`,
+    open ? `branches:${projectRef}` : null,
     () => api<Branches>(`projects/${projectRef}/branches`),
     (data) => (data?.jobs.some((j) => j.state === "running") ? 4000 : 30000),
   );
@@ -68,10 +68,7 @@ export function BranchMenu({
       open={open}
       onOpenChange={(value) => {
         setOpen(value);
-        if (value) {
-          setQuery("");
-          void listed.refresh();
-        }
+        if (value) setQuery("");
       }}
     >
       <Popover.Trigger

@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import type { Service, ServiceStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { SERVICE_WORDS } from "@/lib/vocabulary";
@@ -22,39 +21,16 @@ const RANK: Record<ServiceStatus, number> = {
   waiting: 4,
 };
 
-/** A dot whose turn has not come yet: small and faint, where it will be. */
-const UNLIT = "scale-[0.6] bg-idle/30";
 const DOT =
   "rounded-full transition-[background-color,scale] duration-300 ease-out";
 /** One beat of the wave that runs along a row of dots that are not ready. */
 const WAVE = "animate-dot-wait [animation-delay:var(--dot-delay,0ms)]";
 
-/** How long each dot waits for the one before it, in milliseconds. */
-const STEP = 70;
 /** A project's services, when the list has not said how many there are. */
 const USUAL = 11;
 
 function description(service: Service) {
   return service.label + " · " + SERVICE_WORDS[service.status].label;
-}
-
-/**
- * How many dots of a row are lit so far. A row that has just arrived fills
- * from the first dot to the last, one at a time, so the eye sees every
- * service being counted. With reduced motion the whole row is lit at once.
- */
-export function useFill(count: number): number {
-  const [lit, setLit] = useState(0);
-  useEffect(() => {
-    if (lit >= count) return;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const timer = window.setTimeout(
-      () => setLit(still ? count : lit + 1),
-      still ? 0 : lit ? STEP : 160,
-    );
-    return () => window.clearTimeout(timer);
-  }, [count, lit]);
-  return Math.min(lit, count);
 }
 
 /**
@@ -68,18 +44,13 @@ export function ServiceDots({
   total = 0,
   healthy = 0,
   compact = false,
-  lit,
 }: {
   services?: Service[];
   total?: number;
   healthy?: number;
   compact?: boolean;
-  /** How many dots to light, when the caller counts along with them. */
-  lit?: number;
 }) {
   const count = services?.length || total;
-  const own = useFill(count);
-  const reached = lit ?? own;
   if (!count) return null;
   const ordered = services?.length
     ? [...services].sort((a, b) => RANK[a.status] - RANK[b.status])
@@ -99,19 +70,17 @@ export function ServiceDots({
         // Older servers provide counts only. Never assign a service name to
         // an anonymous dot in that version.
         const status = service?.status ?? (i < healthy ? "healthy" : "waiting");
-        const on = i < reached;
         return (
           <span
             key={i}
             data-state={status}
-            data-lit={on ? "" : undefined}
             title={service ? description(service) : undefined}
             className={cn(
               DOT,
               "shrink-0",
               compact ? "size-1.5" : "size-2",
-              on ? colors[status] : UNLIT,
-              on && status === "starting" && WAVE,
+              colors[status],
+              status === "starting" && WAVE,
             )}
           />
         );
@@ -160,7 +129,6 @@ export function WaitingDots({
 
 /** The same dots, larger: each one is a link to its service's card. */
 export function ServiceIndex({ services }: { services: Service[] }) {
-  const reached = useFill(services.length);
   if (!services.length) return null;
   return (
     <div
@@ -170,7 +138,6 @@ export function ServiceIndex({ services }: { services: Service[] }) {
       className="flex max-w-full items-center"
     >
       {services.map((service, i) => {
-        const on = i < reached;
         return (
           <a
             key={service.name}
@@ -178,19 +145,14 @@ export function ServiceIndex({ services }: { services: Service[] }) {
             className="group/dot relative grid h-9 w-6 shrink-0 place-items-center rounded outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-7"
             aria-label={description(service)}
             data-state={service.status}
-            data-lit={on ? "" : undefined}
           >
             <span
               className={cn(
                 DOT,
                 "size-3",
-                on
-                  ? cn(
-                      colors[service.status],
-                      "group-hover/dot:scale-[1.35] group-focus-visible/dot:scale-[1.35]",
-                    )
-                  : UNLIT,
-                on && service.status === "starting" && WAVE,
+                colors[service.status],
+                "group-hover/dot:scale-[1.35] group-focus-visible/dot:scale-[1.35]",
+                service.status === "starting" && WAVE,
               )}
             />
             <span

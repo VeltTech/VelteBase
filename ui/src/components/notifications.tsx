@@ -121,10 +121,15 @@ export function NotificationBell({ className }: { className?: string }) {
   }, []);
 
   useEffect(() => {
-    const first = window.setTimeout(load, 0);
+    // Restoring a hidden tab can emit both focus and visibilitychange.
+    let lastCheck = -Infinity;
     const again = () => {
-      if (document.visibilityState === "visible") void load();
+      const now = performance.now();
+      if (document.visibilityState !== "visible" || now - lastCheck < 1000) return;
+      lastCheck = now;
+      void load();
     };
+    const first = window.setTimeout(again, 0);
     const timer = window.setInterval(again, 30000);
     document.addEventListener("visibilitychange", again);
     window.addEventListener("focus", again);

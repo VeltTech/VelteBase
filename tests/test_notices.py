@@ -43,7 +43,7 @@ class Base(TestCase):
         self.store.transition(self.project["id"], "provisioning", "Starting project containers")
         self.store.transition(self.project["id"], "ready", "All project service checks passed")
         self.live = {}
-        self.enterContext(patch.object(notices, "host_status", lambda root: (UP, {})))
+        self.enterContext(patch.object(notices, "host_status", lambda root, **kwargs: (UP, {})))
         self.enterContext(
             patch.object(
                 notices, "report", lambda root, p, host, snap: self.live.get(p["ref"], status("ready"))
@@ -210,10 +210,10 @@ class Now(Base):
 
     def test_docker_or_the_worker_being_away_is_said_once_for_all(self):
         down = UP | {"docker": False, "reason": "Docker Desktop is not running."}
-        with patch.object(notices, "host_status", lambda root: (down, None)):
+        with patch.object(notices, "host_status", lambda root, **kwargs: (down, None)):
             found = notices.alerts(self.store, [self.project | {"state": "ready"}])
         self.assertEqual([(a["key"], a["message"]) for a in found], [("docker", "Docker Desktop is not running.")])
-        with patch.object(notices, "host_status", lambda root: (UP | {"worker": False}, {})):
+        with patch.object(notices, "host_status", lambda root, **kwargs: (UP | {"worker": False}, {})):
             self.assertEqual(notices.alerts(self.store, [])[0]["key"], "worker")
 
     def test_the_count_as_a_picture(self):
@@ -336,7 +336,7 @@ class Watched(Base):
         self.assertEqual(json.loads((self.store.root / notices.FILE).read_text()), {})
         asked = len(self.asked)
         down = UP | {"docker": False, "reason": "Docker Desktop is not running."}
-        with patch.object(notices, "host_status", lambda root: (down, None)):
+        with patch.object(notices, "host_status", lambda root, **kwargs: (down, None)):
             self.assertEqual(self.look(), 0)
         self.assertEqual(len(self.asked), asked)
 

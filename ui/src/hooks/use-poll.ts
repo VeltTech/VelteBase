@@ -88,6 +88,16 @@ export function usePoll<T>(
     wanted.current = key;
     if (key === null) return;
     run(key);
+    return () => {
+      // Invalidate the latest outstanding request, including manual refreshes.
+      generation.current += 1;
+      pending.current = false;
+    };
+  }, [key, run]);
+
+  // Changing the cadence after the first answer must not refetch it immediately.
+  useEffect(() => {
+    if (key === null) return;
     const timer = setInterval(() => {
       if (!document.hidden) run(key);
     }, every);
@@ -96,9 +106,6 @@ export function usePoll<T>(
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      // Invalidate the latest outstanding request, including manual refreshes.
-      generation.current += 1;
-      pending.current = false;
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };

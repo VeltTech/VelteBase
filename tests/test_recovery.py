@@ -1620,7 +1620,7 @@ class Console(Base):
         self.backed_up()
         schedule.save_policy(self.store, self.project, self.owner, {"enabled": True})
         self.clock.shift += 3 * 86400 + 5 * 3600
-        with patch("velte.notices.host_status", lambda root: ({"docker": True, "worker": True, "reason": None}, {})), \
+        with patch("velte.notices.host_status", lambda root, **kwargs: ({"docker": True, "worker": True, "reason": None}, {})), \
                 patch("velte.notices.report", lambda *a: {"live": "ready", "services": []}):
             told = self.login("owner").get("/api/notifications").json["alerts"]
         self.assertEqual([a["key"] for a in told], ["backup:" + self.project["ref"]])

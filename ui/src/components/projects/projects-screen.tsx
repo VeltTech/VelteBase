@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { PendingIcon } from "@/components/navigation-feedback";
 import {
   CaretRightIcon,
   DatabaseIcon,
@@ -10,11 +11,7 @@ import {
   StackPlusIcon,
 } from "@phosphor-icons/react";
 import { Notice, StatusBadge } from "@/components/bits";
-import {
-  ServiceDots,
-  WaitingDots,
-  useFill,
-} from "@/components/project/service-dots";
+import { ServiceDots, WaitingDots } from "@/components/project/service-dots";
 import { HostPanel } from "@/components/projects/host-panel";
 import { CreateProject } from "@/components/projects/create-project";
 import { useSession } from "@/components/session";
@@ -57,50 +54,25 @@ function summary(projects: ProjectSummary[]): string {
   return `${total}: ${parts.join(", ")}.`;
 }
 
-/**
- * A card's health: the sentence, and under it one dot per service. When the
- * card arrives the dots light one at a time and the count climbs with them,
- * ending on what the project really reports. While a project is starting,
- * the dots follow its services as each one comes up.
- */
+/** Show the actual health count on the first frame, even during a retry. */
 function Health({ project }: { project: ProjectSummary }) {
   const checks = project.checks ?? [];
   const count = checks.length || project.total;
   const starting = project.state === "provisioning";
   const dots = count > 0 && (project.state === "ready" || starting);
-  const lit = useFill(dots ? count : 0);
-  // The dots are drawn healthy ones first, so the count is the lit dots
-  // that are healthy.
-  const good = checks.length
-    ? checks.filter((s) => s.status === "healthy").length
-    : project.healthy;
-  const counted = Math.min(lit, good);
-  const counting =
-    dots && project.live !== "unknown" && project.live !== "stopped";
-  const text = line(project);
   return (
     <span className="min-w-0 text-[0.8125rem] text-muted-foreground">
-      {counting && !starting ? (
-        <>
-          <span className="sr-only">{text}</span>
-          <span aria-hidden className="block tabular-nums">
-            {counted} of {count} services healthy
-          </span>
-        </>
-      ) : (
-        <span className="line-clamp-2 break-words">{text}</span>
-      )}
+      <span className="line-clamp-2 break-words tabular-nums">{line(project)}</span>
       {dots ? (
         <span className="mt-2 flex items-center gap-2.5">
           <ServiceDots
             services={project.checks}
             total={project.total}
             healthy={project.healthy}
-            lit={lit}
           />
           {starting ? (
             <span className="shrink-0 text-xs tabular-nums">
-              {counted} of {count}
+              {project.healthy} of {count}
             </span>
           ) : null}
         </span>
@@ -132,7 +104,7 @@ export function ProjectsScreen() {
   const { data, error, loading, refresh } = usePoll(
     "projects",
     () => api<Overview>("overview"),
-    5000,
+    (data) => (data?.host.dockerStatus === "checking" ? 1500 : 5000),
   );
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<LiveState | "all">("all");
@@ -378,13 +350,17 @@ export function ProjectsScreen() {
                         <span className="min-w-0 text-[0.8125rem] text-muted-foreground">
                           Refresh to check status
                         </span>
+                      ) : data?.host.dockerStatus === "checking" && project.state === "ready" ? (
+                        <span className="text-sm text-muted-foreground">Checking service health…</span>
                       ) : (
                         <Health project={project} />
                       )}
-                      <CaretRightIcon
-                        aria-hidden
-                        className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-                      />
+                      <PendingIcon>
+                        <CaretRightIcon
+                          aria-hidden
+                          className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+                        />
+                      </PendingIcon>
                     </span>
                   </Link>
                   {BUILDING.includes(project.state) &&

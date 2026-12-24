@@ -88,6 +88,36 @@ class Operations(unittest.TestCase):
         self.engine[self.p["ref"]] = dict.fromkeys(["db", "studio", "kong"], "healthy")
         self.assertIn("connection", self.client.get(self.path).json)
 
+    def test_delayed_dashboard_cannot_grant_studio_access(self):
+        self.setup_files()
+
+        def slow(*, background, force):
+            if background:
+                raise runtime.PendingDocker((0, 1800000000, self.engine))
+            raise runtime.ProvisionError(runtime.DOCKER_TIMEOUT)
+
+        self.mock.side_effect = slow
+        project = self.client.get(self.path).json
+        self.assertEqual(project["host"]["dockerStatus"], "delayed")
+        self.assertEqual(project["host"]["lastConfirmed"], 1800000000)
+        self.assertEqual(project["services"]["healthy"], 3)
+        denied = self.client.post(self.path + "/studio", headers=self.headers, json={})
+        self.assertEqual(denied.status_code, 409)
+        self.assertNotIn(b"password", denied.data)
+
+    def test_host_resources_only_appear_for_owners(self):
+        facts = dict(cpus=2, load=1.25, availableMiB=2048, totalMiB=7936)
+        with patch("velte.web.host_resources", return_value=facts) as resources:
+            self.assertEqual(self.client.get("/api/overview").json["host"]["resources"], facts)
+            self.store.add_user("viewer@example.test", self.secret, "Test", "viewer")
+            viewer = self.app.test_client()
+            logged = viewer.post(
+                "/api/login", json={"email": "viewer@example.test", "password": self.secret}
+            )
+            self.assertEqual(logged.status_code, 200)
+            self.assertNotIn("resources", viewer.get("/api/overview").json["host"])
+            resources.assert_called_once()
+
     def test_bad_manifest_or_missing_secrets_do_not_break_console(self):
         self.setup_files()
         for file in ("compose.yml", ".env"):

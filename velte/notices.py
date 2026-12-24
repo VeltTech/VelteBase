@@ -147,9 +147,9 @@ def trouble(status):
 def alerts(store, rows):
     """What needs attention at this moment, read from Docker and not from
     history: it is gone from here as soon as it is put right."""
-    host, snapshot = host_status(store.root)
+    host, snapshot = host_status(store.root, background=True)
     found = []
-    if not host["docker"]:
+    if not host["docker"] and host.get("dockerStatus") != "checking":
         found.append(
             {
                 "key": "docker",
