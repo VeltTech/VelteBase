@@ -472,10 +472,11 @@ def app_for(store, *, second_required=False, public_address=None):
         if public_address and request.is_secure:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         response.headers["Referrer-Policy"] = "no-referrer"
+        ancestor = getattr(g, "studio_parent", "'none'")
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'" + current_hashes() + "; "
             "style-src 'self'; img-src 'self' data:; object-src 'none'; "
-            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+            f"frame-ancestors {ancestor}; base-uri 'none'; form-action 'self'"
         )
         if getattr(g, "studio_frame", None):
             response.headers["Content-Security-Policy"] += "; frame-src " + g.studio_frame
@@ -1242,6 +1243,9 @@ def app_for(store, *, second_required=False, public_address=None):
     @app.get("/studio-gate/enter")
     def studio_enter():
         ref = asked_by_nginx()
+        # This redirect is served on the Studio host. The outer console and
+        # its other pages continue to refuse all framing.
+        g.studio_parent = public_address.origin
         token = gate.enter(request.args.get("ticket"), ref)
         if not token:
             # Used, too old or for another project: open it from the console.

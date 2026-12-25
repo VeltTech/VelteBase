@@ -80,6 +80,13 @@ def studio_filters(console):
         yield f"location.replace({target});", f"velteReturn({target});"
 
 
+# Self-hosted Studio sends "frame-ancestors 'none';" and the gateway adds
+# "frame-ancestors 'self'". nginx can combine them into a comma-separated
+# policy list. Only treat a list made entirely of these directives as replaceable.
+_FRAME_ONLY = r"frame-ancestors\s+'(?:none|self)'\s*;?\s*"
+STUDIO_FRAME_POLICIES = rf"^\s*{_FRAME_ONLY}(?:,\s*{_FRAME_ONLY})*$"
+
+
 def render(sites, certified, gate=None):
     """The nginx file for these (host, port, reference) sites. Https is served
     only for the hosts in `certified`; until then the host answers Let's
@@ -105,13 +112,12 @@ def render(sites, certified, gate=None):
         console = gate[1]
         if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?", console):
             raise ValueError("Invalid Studio console origin")
-        # Extend only the known gateway framing directive. Keep any other
-        # upstream policy intact. The project API never uses this map.
+        # Retain any other upstream policy verbatim. Browsers enforce every
+        # policy, so an unknown framing restriction must fail closed.
         parts.append(
-            "\nmap $upstream_http_content_security_policy $velte_studio_csp {\n"
+            "\nmap $upstream_http_content_security_policy $velte_studio_extra_csp {\n"
             "    default $upstream_http_content_security_policy;\n"
-            "    \"\" \"frame-ancestors 'self'\";\n"
-            f"    \"frame-ancestors 'self'\" \"frame-ancestors 'self' {console}\";\n"
+            f'    "~*{STUDIO_FRAME_POLICIES}" "";\n'
             "}\n"
         )
         # Studio checks that a change comes from its own page, which it knows
@@ -219,8 +225,13 @@ def studio_locations(name, port, ref, key, console):
         "        proxy_set_header Upgrade $http_upgrade;\n"
         "        proxy_set_header Connection $connection_upgrade;\n"
         "        proxy_read_timeout 3600s;\n"
+        # The authenticated Studio host alone accepts the exact console
+        # origin. Neither the project API nor the console itself is frameable
+        # through this location. An empty extra policy sends no header.
+        "        proxy_hide_header X-Frame-Options;\n"
         "        proxy_hide_header Content-Security-Policy;\n"
-        "        add_header Content-Security-Policy $velte_studio_csp always;\n"
+        f'        add_header Content-Security-Policy "frame-ancestors {console}" always;\n'
+        "        add_header Content-Security-Policy $velte_studio_extra_csp always;\n"
         + "".join(
             f"        sub_filter '{before}' '{after}';\n"
             for before, after in studio_filters(console)

@@ -1,108 +1,204 @@
-"""Exercise the exported console and Studio handoff under two HTTPS origins.
+"""Test the exported console behind real nginx on two loopback HTTPS hosts.
 
-Run with python -m tests.studio_window_check after building ui. Playwright
-intercepts every request. The real console, temporary store, gateway branding
-and ticket handler run locally. Only the upstream Studio page is simulated.
+Build ui, install Chromium for Playwright, then run python -m tests.studio_window_check.
+Set VELTE_TEST_NGINX to a binary with auth_request and sub_filter if not on PATH.
+Only the upstream Studio UI and service health are simulated. No live project,
+network service, persistent browser profile or system certificate store is used.
 """
 
-import re
+import base64
+from contextlib import contextmanager
+import hashlib
+import os
 from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from playwright.sync_api import expect, sync_playwright
+from werkzeug.serving import WSGIRequestHandler, make_server, make_ssl_devcert
+from werkzeug.wrappers import Response
 
 from deploy import project_sites
-from tests.test_studio_gate import BACKEND, DOMAIN, StudioGate, via_proxy
+from tests.test_studio_gate import DOMAIN, StudioGate
 from velte.public import Public
 from velte.web import app_for
 
-HOME = "https://" + DOMAIN
+
+class Quiet(WSGIRequestHandler):
+    def log_request(self, *args, **kwargs):
+        pass  # Keep even the temporary test tickets out of logs.
 
 
-def check(browser, db, script):
-    db.app = app_for(db.store, public_address=Public(HOME, DOMAIN, 1))
-    client, _ = db.console()
+@contextmanager
+def proxy(db, script):
+    nginx = os.getenv("VELTE_TEST_NGINX") or shutil.which("nginx")
+    if not nginx:
+        raise RuntimeError("Set VELTE_TEST_NGINX to the nginx executable")
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    home = f"https://{DOMAIN}:{port}"
+    name = f"{db.ref}.{DOMAIN}"
+    origin = f"https://{project_sites.studio_host(name, db.ref)}:{port}"
+    template = "https://{ref}." + DOMAIN + ":" + str(port)
+    with patch("velte.web.project_template", return_value=template):
+        app = app_for(db.store, public_address=Public(home, DOMAIN, 1))
+    script = script.replace("VELTE_PROJECT_REF", db.ref)
+    html = (
+        '<!doctype html><head><script>' + script + '</script></head><body>'
+        '<a href="/project/default/settings/api-keys">Project keys</a>'
+        '<a href="' + home + '/">Projects</a>'
+        '<button id="change">Change mode</button>'
+        '<script>document.querySelector("#change").onclick = () => {'
+        'localStorage.setItem("supabase-sidebar-behavior", JSON.stringify("expandable"));'
+        'document.body.append("Changed"); }</script></body>'
+    )
+
+    def upstream(environ, start_response):
+        if environ["PATH_INFO"].startswith("/project/default/"):
+            assert environ.get("HTTP_AUTHORIZATION", "").startswith("Basic ")
+            # Studio supplies one policy and the running gateway appends another.
+            # Feed the original response to nginx, never a pre-approved header.
+            response = Response(html, mimetype="text/html", headers=[
+                ("X-Frame-Options", "SAMEORIGIN"),
+                ("Content-Security-Policy", "frame-ancestors 'none';"),
+                ("Content-Security-Policy", "frame-ancestors 'self'"),
+            ])
+            return response(environ, start_response)
+        return app(environ, start_response)
+
+    with tempfile.TemporaryDirectory() as tmp, make_server(
+        "127.0.0.1", 0, upstream, request_handler=Quiet, threaded=True
+    ) as backend:
+        root = Path(tmp)
+        for folder in ("logs", "temp"):
+            (root / folder).mkdir()
+        cert, _ = make_ssl_devcert(str(root / "local"), host=DOMAIN)
+        pub = x509.load_pem_x509_certificate(Path(cert).read_bytes()).public_key()
+        der = pub.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+        pin = base64.b64encode(hashlib.sha256(der).digest()).decode()
+        address = "127.0.0.1:" + str(backend.server_port)
+        with patch.object(project_sites, "CONSOLE", address):
+            sites = project_sites.render([(name, backend.server_port, db.ref)], {name}, (db.key, home))
+        # Keep the production maps and both vhosts. Only replace the public
+        # listeners, ACME and system certificate paths with the local equivalents.
+        sites = sites[sites.index("\nmap "):]
+        sites = re.sub(r"    listen 443 ssl;.*?    client_max_body_size 100m;",
+                       f"    listen 127.0.0.1:{port} ssl;", sites, flags=re.S)
+        assert sites.count(f"listen 127.0.0.1:{port} ssl;") == 2 and "/etc/" not in sites
+        config = f"""master_process off;
+daemon off;
+error_log stderr;
+events {{}}
+http {{
+    access_log off;
+    server_names_hash_bucket_size 128;
+    ssl_certificate local.crt;
+    ssl_certificate_key local.key;
+    map $http_upgrade $connection_upgrade {{ default upgrade; "" close; }}
+    server {{
+        listen 127.0.0.1:{port} ssl;
+        server_name {DOMAIN};
+        location / {{
+            proxy_set_header Host $http_host;
+            proxy_set_header X-Forwarded-Host $http_host;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_pass http://{address};
+        }}
+    }}
+    server {{
+        listen 127.0.0.1:{port} ssl;
+        server_name other.{DOMAIN};
+        location / {{
+            default_type text/html;
+            return 200 '<iframe src="{origin}/project/default/editor"></iframe>';
+        }}
+    }}
+    {sites}
+}}
+"""
+        (root / "nginx.conf").write_text(config, encoding="utf8")
+        command = [nginx, "-p", root.as_posix() + "/", "-c", "nginx.conf"]
+        options = dict(cwd=tmp, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        subprocess.run(command + ["-t"], check=True, **options)
+        thread = threading.Thread(target=backend.serve_forever, daemon=True)
+        thread.start()
+        server = subprocess.Popen(command, **options)
+        try:
+            for _ in range(100):
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                        break
+                except OSError:
+                    if server.poll() is not None:
+                        raise RuntimeError("nginx exited before serving Studio")
+                    time.sleep(0.05)
+            else:
+                raise RuntimeError("nginx did not start")
+            yield home, origin, pin
+        finally:
+            server.terminate()
+            server.wait(timeout=5)
+            backend.shutdown()
+            thread.join(timeout=5)
+
+
+def check(browser, db, home, origin):
     ref = db.ref
-    origin = "https://" + ref + "-studio." + DOMAIN
-    gateway = db.app.test_client()
-    script = script.replace("VELTE_PROJECT_REF", ref)
-    for before, after in project_sites.studio_filters(HOME):
-        assert script.count(before) == 1, before
-        script = script.replace(before, after)
     entries = []
     problems = []
-
-    def serve(route):
-        request = route.request
-        url = urlsplit(request.url)
-        if url.hostname == DOMAIN:
-            headers = via_proxy()
-            if request.method == "POST":
-                headers["Content-Type"] = "application/json"
-                headers["X-CSRF-Token"] = request.headers.get("x-csrf-token", "")
-            if url.path.startswith("/api/notifications"):
-                route.fulfill(json={"notifications": [], "unread": 0})
-                return
-            response = client.open(url.path, base_url=BACKEND, headers=headers,
-                                   method=request.method, data=request.post_data,
-                                   query_string=url.query)
-            result = {name: value for name, value in response.headers
-                      if name.lower() in ("content-security-policy", "content-type",
-                                          "x-content-type-options", "referrer-policy")}
-            route.fulfill(status=response.status_code, headers=result, body=response.data)
-            response.close()
-        elif request.url.startswith(origin + "/velte-studio/enter?"):
-            query = parse_qs(url.query)
-            entries.append(query["rail"][0])
-            response = gateway.get("/studio-gate/enter", base_url=BACKEND,
-                                   headers=db.nginx, query_string=url.query)
-            assert response.location == origin + query["to"][0]
-            assert db.check(gateway).status_code == 204
-            # Serve the redirection as a document so Playwright intercepts
-            # the subsequent request as well. Only copy the UI preference.
-            route.fulfill(content_type="text/html",
-                          headers={"Set-Cookie": response.headers.getlist("Set-Cookie")[1]},
-                          body='<script>location.replace("' + response.location + '")</script>')
-        elif request.url.startswith(origin + "/project/default/"):
-            assert db.check(gateway).status_code == 204
-            route.fulfill(
-                headers={"X-Frame-Options": "SAMEORIGIN",
-                         "Content-Security-Policy": "frame-ancestors 'self' " + HOME},
-                content_type="text/html",
-                body=('<!doctype html><head><script>' + script + '</script></head><body>'
-                      '<a href="/project/default/settings/api-keys">Project keys</a>'
-                      '<a href="' + HOME + '/">Projects</a>'
-                      '<button id="change">Change mode</button>'
-                      '<script>document.querySelector("#change").onclick = () => {'
-                      'localStorage.setItem("supabase-sidebar-behavior", JSON.stringify("expandable"));'
-                      'document.body.append("Changed"); }</script></body>'),
-            )
-        else:
-            problems.append("Unexpected destination " + url.hostname + url.path)
-            route.abort()
-
-    page = browser.new_page()
+    context = browser.new_context()
+    page = context.new_page()
     page.on("pageerror", lambda error: problems.append(str(error)))
     page.on("console", lambda msg: problems.append(msg.text) if msg.type == "error" else None)
-    page.route("**/*", serve)
-    project = HOME + "/project?ref=" + ref
+    page.goto(home)
+    page.get_by_label("Email address").fill("owner@example.test")
+    page.get_by_label("Password", exact=True).fill(db.secret)
+    page.get_by_role("button", name="Sign in", exact=True).click()
+    expect(page.get_by_role("navigation", name="Workspace")).to_be_visible()
+    problems.clear()  # initial signed-out session
+
+    documents = []
+
+    def observe(response):
+        if response.url.startswith(origin + "/velte-studio/enter?"):
+            entries.append(parse_qs(urlsplit(response.url).query)["rail"][0])
+        if response.url.startswith(origin + "/") and response.request.is_navigation_request():
+            documents.append((response.status, response.headers))
+
+    page.on("response", observe)
+    project = home + "/project?ref=" + ref
     page.goto(project + "&view=keys")
     nav = page.get_by_role("navigation", name="Project", exact=True)
     nav.get_by_role("button", name="Sidebar options").click()
     page.get_by_role("button", name="Expanded", exact=True).click()
     nav.get_by_role("button", name="Database", exact=True).click()
-    target = HOME + "/studio?ref=" + ref + "&tool=database"
+    target = home + "/studio?ref=" + ref + "&tool=database"
     expect(page).to_have_url(target)
     frame = page.frame_locator("iframe")
-    expect(frame.get_by_text("Project keys")).to_be_visible()
+    try:
+        expect(frame.get_by_text("Project keys")).to_be_visible()
+    except AssertionError:
+        if problems:
+            raise AssertionError(problems) from None
+        raise
     expect(page.get_by_text("Opening Studio…")).to_be_hidden()
     assert page.frames[1].url == origin + "/project/default/database/tables"
     assert page.frames[1].evaluate('JSON.parse(localStorage.getItem("supabase-sidebar-behavior"))') == "open"
     # An unrelated window and a bad destination must both be ignored.
     page.evaluate('window.postMessage({type:"velte:rail", mode:"compact"}, location.origin)')
     page.frames[1].evaluate('href => parent.postMessage({type:"velte:navigate", href}, "*")',
-                            HOME + "/project?ref=" + "a" * 20)
+                            home + "/project?ref=" + "a" * 20)
     page.wait_for_timeout(100)
     expect(page).to_have_url(target)
     assert page.evaluate('localStorage.getItem("velte-rail")') == "wide"
@@ -129,29 +225,52 @@ def check(browser, db, script):
     assert page.frames[1].url == origin + "/project/default/sql/new"
     assert page.frames[1].evaluate('JSON.parse(localStorage.getItem("supabase-sidebar-behavior"))') == "closed"
     frame.get_by_text("Projects", exact=True).click()
-    expect(page).to_have_url(HOME + "/")
+    expect(page).to_have_url(home + "/")
     expect(page.get_by_role("navigation", name="Workspace")).to_have_css("width", "48px")
-    page.close()
     assert not problems, problems
+    assert [status for status, _ in documents] == [302, 200] * 3
+    for status, headers in documents:
+        policy = headers["content-security-policy"]
+        assert "frame-ancestors " + home in policy, policy
+        assert policy.count("frame-ancestors") == 1, policy
+        assert "x-frame-options" not in headers
+        if status == 200:
+            assert policy == "frame-ancestors " + home
+
+    # Even an authenticated browser must reject embedding by a sibling site.
+    other = context.new_page()
+    sibling = home.replace("https://", "https://other.")
+
+    def refused(message):
+        return "frame-ancestors " + home in message.text and "blocked" in message.text
+
+    with other.expect_event("console", predicate=refused, timeout=6000):
+        other.goto(sibling)
+    context.close()
 
 
 def run(script):
     db = StudioGate()
     db.setUp()
     try:
-        with patch("velte.web.project_template", return_value="https://{ref}." + DOMAIN), \
-             patch("velte.web.report", return_value=dict(live="ready", available=True, services=[],
+        with patch("velte.web.report", return_value=dict(live="ready", available=True, services=[],
                                                         healthy=11, total=11, reason=None)), \
              patch("velte.web.host_status", return_value=(dict(docker=True, worker=True, template=True), None)), \
              patch("velte.web.project_settings", return_value={"ANON_KEY": "anon", "DASHBOARD_USERNAME": "demo",
                                                              "DASHBOARD_PASSWORD": "demo"}), \
-             sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
-            check(browser, db, script)
-            browser.close()
+             proxy(db, script) as (home, origin, pin), sync_playwright() as playwright:
+            # Only the ephemeral local certificate is trusted in this test browser.
+            browser = playwright.chromium.launch(args=[
+                "--host-resolver-rules=MAP *.example.test 127.0.0.1",
+                "--ignore-certificate-errors-spki-list=" + pin,
+            ])
+            try:
+                check(browser, db, home, origin)
+            finally:
+                browser.close()
     finally:
         db.doCleanups()
-    print("Cross-origin Studio handoff, navigation and all three sidebar modes passed.")
+    print("Studio handoff, navigation and sidebar passed. Unrelated frame blocked.")
 
 
 if __name__ == "__main__":

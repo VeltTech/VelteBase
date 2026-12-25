@@ -156,6 +156,9 @@ class StudioGate(unittest.TestCase):
         opened = self.ticket(client, headers)["open"]
         studio, answer = self.enter(opened)
         self.assertEqual(answer.status_code, 302)
+        policy = answer.headers["Content-Security-Policy"]
+        self.assertIn("frame-ancestors https://" + DOMAIN + ";", policy)
+        self.assertNotIn("frame-ancestors 'none'", policy)
         self.assertEqual(answer.headers["Location"], "https://%s-studio.database.example.test/project/default/editor" % self.ref)
         cookie = answer.headers["Set-Cookie"]
         for part in ("__Host-velte_studio=", "Secure", "HttpOnly", "Path=/", "SameSite=Lax"):

@@ -1,4 +1,5 @@
 import importlib.util
+import re
 import unittest
 from pathlib import Path
 
@@ -73,7 +74,10 @@ class ProjectSites(unittest.TestCase):
         text = sites.render([(A, 24000, RA), (B, 24003, RB)], {A, B}, GATE)
         self.assertEqual(text.count("map $upstream_http_content_security_policy"), 1)
         self.assertIn("default $upstream_http_content_security_policy;", text)
-        self.assertIn("frame-ancestors 'self' " + GATE[1] + '"', text)
+        self.assertIn("frame-ancestors " + GATE[1] + '"', text)
+        self.assertEqual(text.count("proxy_hide_header X-Frame-Options;"), 2)
+        self.assertEqual(text.count("proxy_hide_header Content-Security-Policy;"), 2)
+        self.assertIn("add_header Content-Security-Policy $velte_studio_extra_csp always;", text)
         self.assertNotIn("frame-ancestors *", text)
         for block in text.split("\nserver {")[1:]:
             self.assertEqual("add_header Content-Security-Policy" in block,
@@ -82,6 +86,23 @@ class ProjectSites(unittest.TestCase):
                              "auth_request /velte-studio/check;" in block)
         with self.assertRaises(ValueError):
             sites.render([(A, 24000, RA)], {A}, (GATE[0], "https://bad.test; *"))
+
+    def test_only_studio_and_gateway_frame_directives_are_replaced(self):
+        policy = re.compile(sites.STUDIO_FRAME_POLICIES, re.IGNORECASE)
+        for value in (
+            "frame-ancestors 'none';",
+            "frame-ancestors 'self'",
+            "frame-ancestors 'none';, frame-ancestors 'self'",
+            "frame-ancestors 'self',FRAME-ANCESTORS 'none' ; ",
+        ):
+            self.assertIsNotNone(policy.fullmatch(value), value)
+        for value in (
+            "script-src 'self'; frame-ancestors 'none';",
+            "frame-ancestors 'self'; object-src 'none'",
+            "frame-ancestors 'self', default-src 'none'",
+            "frame-ancestors https://elsewhere.example.test",
+        ):
+            self.assertIsNone(policy.fullmatch(value), value)
 
     def test_studio_filters_match_gateway_script_once(self):
         script = (sites.APP / "runtime/studio-brand.js").read_text(encoding="utf8")
