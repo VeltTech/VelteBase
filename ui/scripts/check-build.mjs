@@ -41,6 +41,7 @@ if (process.argv.includes("--record")) {
     "index.html",
     "csp.json",
     "project.html",
+    "studio.html",
     "settings.html",
     "_next/static",
   ].some((name) => !existsSync(join(output, name)))

@@ -1,12 +1,15 @@
 "use client";
 
 import { type ReactNode, useState, useSyncExternalStore } from "react";
+import { Popover } from "@base-ui/react/popover";
+import { railMode, setRailMode, watchRail, type RailMode } from "@/lib/sidebar";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   BinocularsIcon,
   ListIcon,
   SidebarSimpleIcon,
+  CheckIcon,
   XIcon,
   BookOpenTextIcon,
   BroadcastIcon,
@@ -53,55 +56,51 @@ const ITEM =
   "flex h-9 shrink-0 items-center gap-2.5 rounded-md px-2.5 text-left md:w-full text-sm whitespace-nowrap text-muted-foreground outline-none transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/60 md:h-8";
 const CURRENT = "bg-ok/10 font-semibold text-ok hover:bg-ok/15 hover:text-ok";
 
-/* Whether the project menu shows names beside its icons. Remembered on this
-   computer. Start with a compact rail and respect an existing choice. */
-const RAIL = "velte-rail";
+const SIDEBAR_OPTIONS: [RailMode, string][] = [
+  ["wide", "Expanded"],
+  ["compact", "Collapsed"],
+  ["hover", "Expand on hover"],
+];
 
-/* The database tools have their own address, which shares no storage with
-   this one, and their menu follows the same choice. A cookie reaches both. */
-function sharedRail() {
-  const found = document.cookie.match(/(?:^|; )velte_rail=(wide|compact)/);
-  return found ? found[1] : null;
-}
-
-function shareRail(wide: boolean) {
-  document.cookie = `velte_rail=${wide ? "wide" : "compact"}; Path=/; Max-Age=31536000; SameSite=Lax`;
-}
-
-function watchRail(notify: () => void) {
-  // A choice made before the two menus shared it is passed on once.
-  if (!sharedRail()) shareRail(railWide());
-  window.addEventListener("storage", notify);
-  window.addEventListener("pageshow", notify);
-  window.addEventListener(RAIL, notify);
-  return () => {
-    window.removeEventListener("storage", notify);
-    window.removeEventListener("pageshow", notify);
-    window.removeEventListener(RAIL, notify);
-  };
-}
-
-let memoryWide = false;
-
-function railWide() {
-  const shared = sharedRail();
-  if (shared) return shared === "wide";
-  try {
-    return window.localStorage.getItem(RAIL) === "wide";
-  } catch {
-    return memoryWide;
-  }
-}
-
-function setRailWide(wide: boolean) {
-  memoryWide = wide;
-  try {
-    window.localStorage.setItem(RAIL, wide ? "wide" : "compact");
-  } catch {
-    // Without storage the choice lasts until the page is reloaded.
-  }
-  shareRail(wide);
-  window.dispatchEvent(new Event(RAIL));
+function SidebarOptions({ mode }: { mode: RailMode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger
+        className="rail-size"
+        aria-label="Sidebar options"
+        title="Sidebar options"
+      >
+        <SidebarSimpleIcon size={16} aria-hidden />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner side="top" align="start" sideOffset={6} className="z-50">
+          <Popover.Popup className="w-52 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg outline-none">
+            <Popover.Title className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground">
+              Sidebar
+            </Popover.Title>
+            <div role="group" aria-label="Sidebar behaviour">
+              {SIDEBAR_OPTIONS.map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={mode === value}
+                  className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
+                  onClick={() => {
+                    setRailMode(value);
+                    setOpen(false);
+                  }}
+                >
+                  {label}
+                  {mode === value && <CheckIcon size={16} weight="bold" aria-hidden />}
+                </button>
+              ))}
+            </div>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
 }
 
 function clean(pathname: string) {
@@ -155,7 +154,7 @@ function PageLink({
       href={href}
       onNavigate={cancelOpening}
       aria-current={current ? "page" : undefined}
-      className={rail ? "rail-item" : cn(ITEM, current && CURRENT)}
+      className={rail ? "rail-item" : cn(ITEM, "rail-item", current && CURRENT)}
     >
       <PendingIcon>
         <Glyph aria-hidden className={rail ? undefined : "size-4 shrink-0"} />
@@ -234,7 +233,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const inProject = here === "/project" && valid;
   const [menu, setMenu] = useState(false);
-  const expand = useSyncExternalStore(watchRail, railWide, () => false);
+  const mode = useSyncExternalStore(watchRail, railMode, () => "hover" as const);
   const base = projectPath(ref);
   const settings = ["settings", "activity"].includes(view);
   const pool = query.get("pool") === "transaction" ? "transaction" : "session";
@@ -495,12 +494,14 @@ export function Shell({ children }: { children: ReactNode }) {
           aria-label={inProject ? "Project" : "Workspace"}
           className={cn(
             "relative flex shrink-0 flex-col gap-1 border-b bg-card px-2 py-1.5 md:sticky md:top-12 md:h-[calc(100dvh-3rem)] md:w-52 md:gap-0 md:overflow-y-auto md:border-r md:border-b-0 md:py-0",
-            inProject && "project-rail",
-            inProject && !expand && "rail-compact",
+            "project-rail",
+            !inProject && "workspace-rail",
+            mode === "compact" && "rail-compact",
+            mode === "hover" && "rail-hover",
           )}
         >
           {!inProject && (
-            <span className="hidden px-2.5 pt-5 pb-1 font-mono text-[11px] tracking-widest text-muted-foreground uppercase md:block">
+            <span className="workspace-heading hidden px-2.5 pt-5 pb-1 font-mono text-[11px] tracking-widest text-muted-foreground uppercase md:block">
               Workspace
             </span>
           )}
@@ -535,18 +536,7 @@ export function Shell({ children }: { children: ReactNode }) {
           >
             {nav}
           </div>
-          {inProject && (
-            <button
-              type="button"
-              className="rail-size"
-              onClick={() => setRailWide(!expand)}
-              title={expand ? "Collapse the menu" : "Expand the menu"}
-              aria-label={expand ? "Collapse the menu" : "Expand the menu"}
-              aria-expanded={expand}
-            >
-              <SidebarSimpleIcon size={16} aria-hidden />
-            </button>
-          )}
+          <SidebarOptions mode={mode} />
         </nav>
         <main id="main" tabIndex={-1} className="min-w-0 flex-1 outline-none">
           <div

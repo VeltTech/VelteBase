@@ -473,6 +473,32 @@ with tempfile.TemporaryDirectory() as folder:
                 expect(page.get_by_role("heading", name="No projects yet")).to_be_visible()
                 shot(page, "02-projects-empty")
 
+                # The same footer menu serves workspace and project pages.
+                def sidebar(label):
+                    nav.get_by_role("button", name="Sidebar options").click()
+                    options = page.get_by_role("group", name="Sidebar behaviour")
+                    expect(options.locator("[aria-pressed=true]")).to_have_count(1)
+                    options.get_by_role("button", name=label, exact=True).click()
+                    page.mouse.move(600, 300)
+                    expect(options).to_be_hidden()
+
+                sidebar("Expanded")
+                expect(nav).to_have_css("width", "208px")
+                sidebar("Collapsed")
+                page.reload()
+                expect(nav).to_have_css("width", "48px")
+                nav.hover()
+                expect(nav).to_have_css("width", "48px")
+                sidebar("Expand on hover")
+                expect(nav).to_have_css("width", "48px")
+                left = main.bounding_box()["x"]
+                nav.hover()
+                expect(nav).to_have_css("width", "208px")
+                assert main.bounding_box()["x"] == left
+                shot(page, "02b-projects-hover")
+                page.mouse.move(600, 300)
+                expect(nav).to_have_css("width", "48px")
+
                 # Creating a project opens its page and shows live setup progress.
                 page.get_by_role("button", name="New project").first.click()
                 shot(page, "03-new-project")
@@ -482,6 +508,9 @@ with tempfile.TemporaryDirectory() as folder:
                 page.get_by_role("button", name="Create project").click()
                 expect(page.get_by_role("heading", name="Gallery Demo")).to_be_visible()
                 expect(page).to_have_url(re.compile(r"/project\?ref=[0-9a-f]{20}$"))
+                expect(nav).to_have_class(re.compile("rail-hover"))
+                sidebar("Expanded")
+                expect(nav).to_have_css("width", "208px")
                 expect(main.get_by_text("Waiting for the worker…")).to_be_visible()
                 stages = main.get_by_role("list", name="Project setup steps")
                 expect(stages.locator('[data-status="pending"]')).to_have_count(6)

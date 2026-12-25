@@ -104,6 +104,8 @@ export interface Project extends ProjectSummary {
   host: Host;
   services: ServiceReport;
   metricsAvailable?: boolean;
+  /** Studio is available through the installed console on this domain. */
+  studioInApp?: boolean;
   events: ProjectEvent[];
   imports?: ProjectEvent[];
   importReview?: ImportReview;

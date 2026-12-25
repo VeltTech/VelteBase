@@ -539,7 +539,10 @@ class Template(unittest.TestCase):
             menu = (
                 Path(__file__).parents[1] / "ui/src/components/shell.tsx"
             ).read_text(encoding="utf8")
-            self.assertIn("velte_rail=", menu)
+            prefs = (Path(__file__).parents[1] / "ui/src/lib/sidebar.ts").read_text(encoding="utf8")
+            self.assertIn("velte_rail=", prefs)
+            for label in ("Expanded", "Collapsed", "Expand on hover"):
+                self.assertIn(label, menu)
             for name in (
                 "Project Overview", "Table Editor", "SQL Editor", "Database",
                 "Authentication", "Storage", "Edge Functions", "Realtime",

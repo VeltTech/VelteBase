@@ -317,6 +317,11 @@
   .project-rail {
     scrollbar-width: thin;
   }
+  .project-rail #navigation-links {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
   .project-rail #navigation-links > div {
     gap: 4px;
     padding: 8px 0;
@@ -342,18 +347,39 @@
   .rail-size:hover {
     background: var(--rail-active);
   }
-  .project-rail.rail-compact {
+  .project-rail.workspace-rail {
+    --rail-active: var(--muted);
+    --float-shadow: 0 5px 20px #0002;
+  }
+  .workspace-rail .workspace-heading {
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .workspace-rail:is(.rail-hover, .rail-compact) .workspace-heading {
+    visibility: hidden;
+  }
+  /* The hover panel floats over the content. The page keeps its width. */
+  .project-rail.rail-hover:is(:hover, :has(:focus-visible)) {
+    width: 208px;
+    margin-right: -160px;
+    box-shadow: var(--float-shadow);
+    padding-inline: 8px;
+  }
+  .workspace-rail.rail-hover:is(:hover, :has(:focus-visible)) .workspace-heading {
+    visibility: visible;
+  }
+  .project-rail:is(.rail-compact, .rail-hover:not(:hover, :has(:focus-visible))) {
     width: 48px;
     padding-inline: 8px 7px;
     scrollbar-width: none;
   }
-  .rail-compact .rail-item {
+  :is(.rail-compact, .rail-hover:not(:hover, :has(:focus-visible))) .rail-item {
     width: 32px;
     justify-content: center;
     gap: 0;
     padding: 0;
   }
-  .rail-compact .nav-label {
+  :is(.rail-compact, .rail-hover:not(:hover, :has(:focus-visible))) .nav-label {
     position: absolute;
     width: 1px;
     height: 1px;

@@ -20,7 +20,10 @@ import {
   type ServiceReport,
   type StudioAccess,
 } from "@/lib/api";
+import { STUDIO } from "@/lib/studio";
 import { BUILDING } from "@/lib/vocabulary";
+
+export { STUDIO };
 
 interface ProjectData {
   /** The reference in the address, or "" when no project is open. */
@@ -142,6 +145,18 @@ export function ProjectDataProvider({ children }: { children: ReactNode }) {
     setOpening(path);
     let navigating = false;
     try {
+      if (project.data?.studioInApp) {
+        // Stay within the installed app. Only the destination page requests a
+        // one-use ticket, so refreshing or returning never replays a ticket.
+        const tool = Object.entries(STUDIO).find(([, value]) => value === path)?.[0];
+        if (!tool) throw new Error("Unknown database tool");
+        // A full document request is essential for the per-project frame policy.
+        const destination = new URL("/studio", window.location.origin);
+        destination.search = new URLSearchParams({ ref, tool }).toString();
+        window.location.assign(destination);
+        navigating = true;
+        return;
+      }
       // The server rechecks permissions and live health for each handoff.
       const granted = await api<StudioAccess>(`projects/${ref}/studio`, {
         post: {},
@@ -269,21 +284,6 @@ function isBlank(tab: Window) {
     return false;
   }
 }
-
-/** Where each database tool lives inside a project's Studio. */
-export const STUDIO = {
-  tables: "/project/default/editor",
-  sql: "/project/default/sql/new",
-  database: "/project/default/database/tables",
-  auth: "/project/default/auth/users",
-  storage: "/project/default/storage/files",
-  functions: "/project/default/functions",
-  realtime: "/project/default/realtime/inspector",
-  api: "/project/default/integrations/data_api/overview",
-  advisors: "/project/default/advisors/security",
-  observability: "/project/default/observability/query-performance",
-  integrations: "/project/default/integrations",
-} as const;
 
 export const STUDIO_TOOLS = [
   ["Table Editor", STUDIO.tables],

@@ -288,33 +288,30 @@
     added("import", "Import data", OVERVIEW + "&view=import", "keys", false);
   }
 
-  /* Wide, with names beside the icons, or narrow: one choice for this menu
-     and Velte's own. The two pages have different addresses and so share no
-     storage, but both can read a cookie. Velte's menu starts narrow. */
+  /* On localhost the console and Studio share this preference cookie
+     across ports. Public Studio gets a host-only copy on entry. */
   var BEHAVIOR = "supabase-sidebar-behavior";
   var behavior = "";
 
-  function wide(kept) {
-    return (kept || "").indexOf("open") >= 0;
-  }
-
   try {
-    var shared = document.cookie.match(/(?:^|; )velte_rail=(wide|compact)/);
+    var shared = document.cookie.match(/(?:^|; )velte_rail=(wide|compact|hover)/);
+    var choices = { wide: "open", compact: "closed", hover: "expandable" };
     behavior = localStorage.getItem(BEHAVIOR) || "";
-    if (shared ? (shared[1] === "wide") !== wide(behavior) : !behavior) {
-      behavior = JSON.stringify(shared && shared[1] === "wide" ? "open" : "closed");
-      localStorage.setItem(BEHAVIOR, behavior);
+    if (shared || !behavior) {
+      var wanted = JSON.stringify(shared ? choices[shared[1]] : "expandable");
+      if (wanted !== behavior) localStorage.setItem(BEHAVIOR, wanted);
+      behavior = wanted;
     }
   } catch (error) {}
 
-  /* A choice made with the control at the foot of this menu is passed on. */
   function choice() {
     try {
       var kept = localStorage.getItem(BEHAVIOR) || "";
       if (kept === behavior) return;
       behavior = kept;
-      document.cookie =
-        "velte_rail=" + (wide(kept) ? "wide" : "compact") + "; Path=/; Max-Age=31536000; SameSite=Lax";
+      var mode = { open: "wide", closed: "compact", expandable: "hover" }[JSON.parse(kept)];
+      if (mode) document.cookie =
+        "velte_rail=" + mode + "; Path=/; Max-Age=31536000; SameSite=Lax";
     } catch (error) {}
   }
 

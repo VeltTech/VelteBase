@@ -169,7 +169,7 @@ const AUTH_MENU: [string, (PageId | "users" | "policies")[]][] = [
 
 const TOOLS = {
   users: ["Users", STUDIO.auth],
-  policies: ["Policies", "/project/default/database/policies"],
+  policies: ["Policies", STUDIO.policies],
 } as const;
 
 const SUBJECTS: [string, string][] = [

@@ -6,6 +6,7 @@ import re
 import secrets
 from collections import deque
 from threading import Lock
+from urllib.parse import urlsplit
 import time
 
 from filelock import FileLock, Timeout
@@ -223,6 +224,16 @@ def app_for(store, *, second_required=False, public_address=None):
         # Beside the project's own address, never on it: that one serves
         # uploaded files and Edge Functions (deploy/project_sites.py).
         return template.replace("{ref}", ref + "-studio")
+
+    def in_app_studio(ref):
+        # The installed console can host a project tool on a child domain.
+        # Keep the Studio session on that domain, with its existing SameSite rules.
+        return bool(
+            gate
+            and request.host.split(":")[0] == public_address.hostname
+            and re.fullmatch(r"[a-z0-9]{20}", ref)
+            and urlsplit(studio_address(ref)).hostname.endswith("." + public_address.hostname)
+        )
 
     def body():
         data = request.get_json(silent=True)
@@ -466,6 +477,8 @@ def app_for(store, *, second_required=False, public_address=None):
             "style-src 'self'; img-src 'self' data:; object-src 'none'; "
             "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         )
+        if getattr(g, "studio_frame", None):
+            response.headers["Content-Security-Policy"] += "; frame-src " + g.studio_frame
         if getattr(g, "project_url", None):
             response.headers["Content-Security-Policy"] += (
                 "; connect-src 'self' "
@@ -524,6 +537,16 @@ def app_for(store, *, second_required=False, public_address=None):
         if name not in client_packages().values():
             abort(404)
         return send_from_directory(BASE / "clients" / "dist", name, as_attachment=True)
+
+    @app.get("/studio")
+    def studio_window():
+        ref = request.args.get("ref", "")
+        if not in_app_studio(ref):
+            abort(404)
+        # This shell has no credentials. The authenticated Studio POST below
+        # checks the member, project and live services before issuing a ticket.
+        g.studio_frame = studio_address(ref)
+        return page("studio.html")
 
     @app.get("/demo")
     def demo():
@@ -1034,6 +1057,8 @@ def app_for(store, *, second_required=False, public_address=None):
             item["imports"] = [dict(time=e["time"], message=e["message"]) for e in imports]
             item["importReview"] = review
         item["metricsAvailable"] = True
+        if g.member["role"] == "owner" and in_app_studio(ref):
+            item["studioInApp"] = True
         if item["live"] == "ready" and g.member["role"] != "viewer":
             _, session_port, transaction_port = ports(p["id"])
             cfg = project_settings(directory(store.root, p))
@@ -1233,6 +1258,11 @@ def app_for(store, *, second_required=False, public_address=None):
             samesite="Lax",
             path="/",
         )
+        rail = request.args.get("rail")
+        if rail in ("wide", "compact", "hover"):
+            response.set_cookie(
+                "velte_rail", rail, secure=True, samesite="Lax", path="/", max_age=31536000
+            )
         return response
 
     def studio_sign_in(held, ref):

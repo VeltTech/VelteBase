@@ -61,6 +61,25 @@ def studio_host(name, ref):
     return name.replace(ref, ref + "-studio", 1)
 
 
+def studio_filters(console):
+    """Adapt the branding script already installed in running gateways.
+
+    The matching lines are kept in sync with runtime/studio-brand.js by tests.
+    Only Studio HTML passes through these filters. No project restart is needed.
+    """
+    bridge = (APP / "runtime/studio-bridge.js").read_text(encoding="utf8")
+    bridge = " ".join(line.strip() for line in bridge.splitlines())
+    # Single-quoted nginx sub_filter replacement, with no variable expansion.
+    if len(bridge.encode()) > 3500 or any(c in bridge for c in ("'", "$", "\\", "//", "</")):
+        raise ValueError("Unsafe Studio bridge for nginx")
+    marker = 'var BEHAVIOR = "supabase-sidebar-behavior";'
+    yield HOME_LINE, f'home = "{console}";'
+    yield marker, marker + " " + bridge
+    yield "behavior = kept;", "behavior = kept; if (velteShare(kept)) return;"
+    for target in ("PROJECTS", "moved(location.pathname)", "connecting(location.search)"):
+        yield f"location.replace({target});", f"velteReturn({target});"
+
+
 def render(sites, certified, gate=None):
     """The nginx file for these (host, port, reference) sites. Https is served
     only for the hosts in `certified`; until then the host answers Let's
@@ -83,6 +102,18 @@ def render(sites, certified, gate=None):
         "}\n"
     ]
     if gate and certified:
+        console = gate[1]
+        if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?", console):
+            raise ValueError("Invalid Studio console origin")
+        # Extend only the known gateway framing directive. Keep any other
+        # upstream policy intact. The project API never uses this map.
+        parts.append(
+            "\nmap $upstream_http_content_security_policy $velte_studio_csp {\n"
+            "    default $upstream_http_content_security_policy;\n"
+            "    \"\" \"frame-ancestors 'self'\";\n"
+            f"    \"frame-ancestors 'self'\" \"frame-ancestors 'self' {console}\";\n"
+            "}\n"
+        )
         # Studio checks that a change comes from its own page, which it knows
         # as http://<host>; the browser says https://<host>. Any other site
         # still differs from the host Studio compares it with.
@@ -188,8 +219,13 @@ def studio_locations(name, port, ref, key, console):
         "        proxy_set_header Upgrade $http_upgrade;\n"
         "        proxy_set_header Connection $connection_upgrade;\n"
         "        proxy_read_timeout 3600s;\n"
-        f"        sub_filter '{HOME_LINE}' 'home = \"{console}\";';\n"
-        "        sub_filter_once on;\n"
+        "        proxy_hide_header Content-Security-Policy;\n"
+        "        add_header Content-Security-Policy $velte_studio_csp always;\n"
+        + "".join(
+            f"        sub_filter '{before}' '{after}';\n"
+            for before, after in studio_filters(console)
+        )
+        + "        sub_filter_once on;\n"
         "    }\n"
     )
 

@@ -69,6 +69,29 @@ class ProjectSites(unittest.TestCase):
         # The API is still open to applications, with the caller's address.
         self.assertIn("proxy_set_header X-Forwarded-For $remote_addr;", text)
 
+    def test_only_authenticated_studio_allows_the_console_to_frame_it(self):
+        text = sites.render([(A, 24000, RA), (B, 24003, RB)], {A, B}, GATE)
+        self.assertEqual(text.count("map $upstream_http_content_security_policy"), 1)
+        self.assertIn("default $upstream_http_content_security_policy;", text)
+        self.assertIn("frame-ancestors 'self' " + GATE[1] + '"', text)
+        self.assertNotIn("frame-ancestors *", text)
+        for block in text.split("\nserver {")[1:]:
+            self.assertEqual("add_header Content-Security-Policy" in block,
+                             "auth_request /velte-studio/check;" in block)
+            self.assertEqual("velte:ready" in block,
+                             "auth_request /velte-studio/check;" in block)
+        with self.assertRaises(ValueError):
+            sites.render([(A, 24000, RA)], {A}, (GATE[0], "https://bad.test; *"))
+
+    def test_studio_filters_match_gateway_script_once(self):
+        script = (sites.APP / "runtime/studio-brand.js").read_text(encoding="utf8")
+        for before, after in sites.studio_filters(GATE[1]):
+            self.assertEqual(script.lower().count(before.lower()), 1, before)
+            script = script.replace(before, after)
+        self.assertIn("velteShare(kept)", script)
+        self.assertIn("velteReturn(moved(location.pathname))", script)
+        self.assertIn('location.replace("/project/default/integrations")', script)
+
     def test_the_gate_needs_the_consoles_key(self):
         import os, tempfile
         from unittest.mock import patch
