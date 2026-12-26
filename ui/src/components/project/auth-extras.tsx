@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useState } from "react";
+import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import {
-  ArrowsClockwiseIcon,
+  ArrowsClockwiseIcon, CaretRightIcon, InfoIcon, MagnifyingGlassIcon, WebhooksLogoIcon,
   CaretDownIcon,
   KeyIcon,
   PlusIcon,
@@ -14,7 +14,6 @@ import {
   CodeBlock,
   CopyButton,
   Notice,
-  Pill,
 } from "@/components/bits";
 import { AuthSection as Section } from "@/components/project/auth-section";
 import { useToast } from "@/components/toast";
@@ -139,28 +138,50 @@ function newSecret() {
 
 export function Hooks({
   order,
+  actions,
   saved,
   drafts,
   setDrafts,
   locked,
 }: {
   order: string[];
+  actions: ReactNode;
   saved: Record<string, HookSaved>;
   drafts: Record<string, HookDraft>;
   setDrafts: (next: Record<string, HookDraft>) => void;
   locked: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
   const id = useId();
+  const available = order.filter(key => HOOKS[key] && drafts[key]);
+  const configured = available.filter(key => saved[key].enabled || saved[key].uri ||
+    hookChange(saved[key], drafts[key]) || open === key);
+  const unused = available.filter(key => !configured.includes(key));
+  const add = (title: string) => !locked && unused.length > 0 ?
+    <Button size="sm" type="button" onClick={() => setChoosing(true)}><PlusIcon aria-hidden />{title}</Button> : null;
   return (
-    <Section
-      id="hooks"
-      title="Hooks"
-      about="Run a database function or call an HTTP endpoint when an authentication event occurs. Sign-in waits for the hook to respond."
-    >
-      <ul className="divide-y border-t">
-        {order
-          .filter((key) => HOOKS[key] && drafts[key])
+    <Section id="hooks" title="Hooks" action={add("Add hook")} flush>
+      <Dialog open={choosing} onOpenChange={setChoosing}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Add hook</DialogTitle>
+            <DialogDescription>Select the authentication event to customize.</DialogDescription></DialogHeader>
+          <div className="divide-y">
+            {unused.map(key => <button key={key} type="button" className="auth-hook-option"
+              onClick={() => { setOpen(key); setChoosing(false); }}>
+              <strong>{HOOKS[key].title}</strong><span>{HOOKS[key].about}</span>
+            </button>)}
+          </div>
+        </DialogContent>
+      </Dialog>
+      {!configured.length && <div className="auth-empty">
+        <WebhooksLogoIcon aria-hidden />
+        <h3>{locked ? "No auth hooks configured" : "Create an auth hook"}</h3>
+        <p>Run a database function or call an HTTPS endpoint when an authentication event occurs.</p>
+        {add("Add a new hook")}
+      </div>}
+      <ul className="divide-y px-5">
+        {configured
           .map((key) => {
             const draft = drafts[key];
             const shown = open === key;
@@ -415,6 +436,7 @@ export function Hooks({
             );
           })}
       </ul>
+      {(configured.length > 0 || locked) && actions}
     </Section>
   );
 }
@@ -502,6 +524,82 @@ type Asking =
   | { what: "add" }
   | { what: "secret" | "remove"; app: App }
   | { what: "made"; app: App; secret: string; fresh: boolean };
+
+function AppDirectory({ listing, serverPage, canChange, open }: {
+  listing: Listing; serverPage: string; canChange: boolean; open: (next: Asking) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [registration, setRegistration] = useState("");
+  const [client, setClient] = useState("");
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [sort, setSort] = useState<{ key: "name" | "registered" | "kind" | "created"; asc: boolean }>({ key: "name", asc: true });
+  const visible = listing.apps.filter(app =>
+    (!registration || app.registered === registration) && (!client || app.kind === client) &&
+    [app.name, app.id].some(value => value.toLowerCase().includes(query.toLowerCase().trim())))
+    .sort((a, b) => (sort.asc ? 1 : -1) * (a[sort.key] || "").localeCompare(b[sort.key] || ""));
+  function column(key: typeof sort.key, label: string) {
+    return <th scope="col" aria-sort={sort.key === key ? (sort.asc ? "ascending" : "descending") : "none"}>
+      <button type="button" onClick={() => setSort({ key, asc: key !== sort.key || !sort.asc })}>
+        {label} <span aria-hidden>{key === sort.key ? sort.asc ? "↑" : "↓" : "↕"}</span>
+      </button>
+    </th>;
+  }
+  return <div className="auth-form">
+    {!listing.on && <div className="auth-banner">
+      <InfoIcon aria-hidden weight="fill" />
+      <div><strong>OAuth Server is disabled</strong>
+        <p>Enable OAuth Server to use your project as an identity provider for other applications.</p></div>
+      <Link href={serverPage}>OAuth Server Settings</Link>
+    </div>}
+    <div className="min-w-0">
+      <div className="oauth-tools">
+        <label><MagnifyingGlassIcon aria-hidden /><Input type="search" placeholder="Search OAuth apps"
+          aria-label="Search OAuth apps" value={query} onChange={event => setQuery(event.target.value)} /></label>
+        <select aria-label="Registration Type" value={registration} onChange={event => setRegistration(event.target.value)}>
+          <option value="">Registration Type</option><option value="manual">Manual</option><option value="dynamic">Dynamic</option>
+        </select>
+        <select aria-label="Client Type" value={client} onChange={event => setClient(event.target.value)}>
+          <option value="">Client Type</option><option value="public">Public</option><option value="confidential">Confidential</option>
+        </select>
+        <Button size="sm" disabled={!listing.on || !canChange} onClick={() => open({ what: "add" })}>
+          <PlusIcon aria-hidden />New OAuth App
+        </Button>
+      </div>
+      <div className="oauth-grid auth-card">
+        <table aria-label="OAuth applications">
+          <thead><tr>{column("name","Name")}<th scope="col">Client ID</th>{column("kind","Client type")}
+            {column("registered","Registration type")}{column("created","Created")}</tr></thead>
+          <tbody>
+            {visible.map(app => <Fragment key={app.id}>
+              <tr>
+                <td><button type="button" className="oauth-open" aria-expanded={expanded === app.id}
+                  onClick={() => setExpanded(expanded === app.id ? null : app.id)}>
+                  <CaretRightIcon aria-hidden />{app.name}
+                </button></td>
+                <td><div className="auth-inline"><code>{app.id}</code><CopyButton value={app.id} what={"client ID of " + app.name} /></div></td>
+                <td className="capitalize">{app.kind}</td><td className="capitalize">{app.registered}</td>
+                <td>{when(app.created) || "—"}</td>
+              </tr>
+              {expanded === app.id && <tr><td colSpan={5}>
+                <strong>Redirect URLs</strong>
+                {app.redirects.map(uri => <div key={uri} className="my-1 font-mono">{uri}</div>)}
+                {canChange && <div className="auth-inline mt-3">
+                  {app.kind === "confidential" && <Button size="sm" variant="outline"
+                    onClick={() => open({ what: "secret", app })}><ArrowsClockwiseIcon aria-hidden />New secret</Button>}
+                  <Button size="sm" variant="destructive" onClick={() => open({ what: "remove", app })}>
+                    <TrashIcon aria-hidden />Remove
+                  </Button>
+                </div>}
+              </td></tr>}
+            </Fragment>)}
+            {!visible.length && <tr><td colSpan={5}>No OAuth apps found</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      {!canChange && <p className="auth-readonly">Owners and developers can register and remove applications.</p>}
+    </div>
+  </div>;
+}
 
 export function OAuthApps({
   projectRef,
@@ -625,117 +723,8 @@ export function OAuthApps({
         <Skeleton className="h-4 w-64 max-w-full" />
       </div>
     );
-  else if (!listing.on)
-    body = (
-      <div className="rounded-lg border border-dashed px-6 py-12 text-center">
-        <h2 className="text-base font-medium">The OAuth server is off</h2>
-        <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
-          With it on, other applications can sign people in with their account
-          in this project, the way “Sign in with Google” works. Each of those
-          applications is registered here.
-        </p>
-        <Link
-          href={serverPage}
-          className="mt-5 inline-flex h-9 items-center rounded-md border px-3.5 text-sm font-medium outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Open OAuth Server
-        </Link>
-      </div>
-    );
   else
-    body = (
-      <Section
-        id="apps"
-        title="Registered applications"
-        about="Manage client IDs and credentials for applications that use this project."
-        action={
-          canChange ? (
-            <Button onClick={() => open({ what: "add" })}>
-              <PlusIcon aria-hidden />
-              Register an application
-            </Button>
-          ) : undefined
-        }
-      >
-        {listing.apps.length === 0 ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
-            No application is registered yet.
-          </p>
-        ) : (
-          <ul aria-label="Registered applications" className="-my-1 divide-y">
-            {listing.apps.map((app) => (
-              <li key={app.id} className="py-4">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                  <h3 className="text-sm font-medium">{app.name}</h3>
-                  <Pill tone={app.kind === "public" ? "idle" : "ok"}>
-                    {app.kind === "public" ? "No secret" : "Keeps a secret"}
-                  </Pill>
-                  {app.registered === "dynamic" && (
-                    <Pill tone="hold">Registered itself</Pill>
-                  )}
-                  <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-                    {when(app.created)}
-                  </span>
-                </div>
-                <div className="mt-2 flex max-w-xl items-center gap-1 rounded-md border bg-muted/40 py-0.5 pl-3 pr-0.5">
-                  <span className="text-xs text-muted-foreground">
-                    Client ID
-                  </span>
-                  <span
-                    translate="no"
-                    className="min-w-0 flex-1 truncate font-mono text-[0.8125rem]"
-                  >
-                    {app.id}
-                  </span>
-                  <CopyButton
-                    value={app.id}
-                    what={"client ID of " + app.name}
-                  />
-                </div>
-                <ul className="mt-2 space-y-0.5">
-                  {app.redirects.map((uri) => (
-                    <li
-                      key={uri}
-                      translate="no"
-                      className="truncate font-mono text-xs text-muted-foreground"
-                    >
-                      {uri}
-                    </li>
-                  ))}
-                </ul>
-                {canChange && (
-                  <div className="-ml-2 mt-2 flex flex-wrap gap-0.5">
-                    {app.kind === "confidential" && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => open({ what: "secret", app })}
-                      >
-                        <ArrowsClockwiseIcon aria-hidden />
-                        New secret
-                      </Button>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => open({ what: "remove", app })}
-                    >
-                      <TrashIcon aria-hidden />
-                      Remove
-                    </Button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        {!canChange && (
-          <p className="mt-4 text-[0.8125rem] text-muted-foreground">
-            Owners and developers register and remove applications.
-          </p>
-        )}
-      </Section>
-    );
+    body = <AppDirectory listing={listing} serverPage={serverPage} canChange={canChange} open={open} />;
 
   const error = problem && (
     <p role="alert" className="text-sm text-destructive">

@@ -101,6 +101,69 @@ class Base(TestCase):
 
 
 class Values(Base):
+    def test_additional_email_provider_and_session_options_round_trip(self):
+        change = dict(otpExpiry=1800, otpLength=8, magicLink=False, currentPassword=True,
+                      lowAalSeconds=900, notifyEmail=True, notifyEnrolled=True,
+                      subjectReauth="Verify your account", smsPerHour=45, web3Per5=22)
+        saved, _ = self.change(**change)
+        self.assertEqual({k: saved[k] for k in change}, change)
+        config = signin.own(self.path)
+        self.assertEqual(config["GOTRUE_MAILER_OTP_LENGTH"], "8")
+        self.assertEqual(config["GOTRUE_MAILER_NOTIFICATIONS_EMAIL_CHANGED_ENABLED"], "true")
+        self.assertEqual(config["GOTRUE_SESSIONS_ALLOW_LOW_AAL"], "900s")
+        self.change(lowAalSeconds=0)
+        self.assertNotIn("GOTRUE_SESSIONS_ALLOW_LOW_AAL", signin.own(self.path))
+        self.refused(otpLength=11)
+        self.refused(otpExpiry=0)
+
+    def test_mail_template_is_static_scoped_revocable_and_rolled_back(self):
+        from velte.public import Public
+
+        origin = "https://console.example.test"
+        client = app_for(self.store, public_address=Public(origin, "console.example.test", 1)).test_client()
+        key = "subjectRecovery"
+        body = '<p>Use {{ .Token }} to continue.</p>'
+        wanted = dict(template={"key": key, "body": body})
+        self.refused(**wanted)
+        with self.assertRaises(signin.SigninIssue):
+            signin.apply(self.store.root, self.project, wanted, owner=False, template_origin=origin)
+        self.assertEqual(set(signin.SUBJECTS), set(signin.MAIL_FIELDS))
+        for bad in ("No recovery link", "{{ .Token }} {{ .Unknown }}",
+                    "{{ .ConfirmationURL }} {{ .OldPhone }}", "{{ .Token }} {{ if .Email }}",
+                    "x"*33000):
+            with self.assertRaises(signin.SigninIssue):
+                signin.apply(self.store.root, self.project, dict(template={"key": key, "body": bad}),
+                             template_origin=origin)
+        self.assertFalse(self.started)
+
+        def save(html):
+            signin.apply(self.store.root, self.project, dict(template={"key": key, "body": html}),
+                         template_origin=origin)
+
+        save(body)
+        url = signin.own(self.path)["GOTRUE_MAILER_TEMPLATES_RECOVERY"]
+        self.assertTrue(url.startswith(origin + "/auth-mail/" + self.ref + "/"))
+        response = client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "text/plain")
+        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(response.text, body)
+        self.assertEqual(client.get(url.replace(key, "subjectInvite")).status_code, 404)
+        self.assertEqual(client.get(url.replace(self.ref, "a"*20)).status_code, 404)
+        self.assertEqual(client.get(url + "a").status_code, 404)
+        self.assertEqual(signin.mail_editor(self.store.root, self.project, origin, False), {})
+        self.started.clear()
+        self.broken = True
+        with self.assertRaises(signin.SigninIssue):
+            save("Retry {{ .Token }}")
+        self.assertEqual(client.get(url).text, body)
+        self.broken = False
+        save("New link {{ .ConfirmationURL }}")
+        self.assertEqual(client.get(url).status_code, 404)
+        save("")
+        self.assertNotIn("GOTRUE_MAILER_TEMPLATES_RECOVERY", signin.own(self.path))
+        self.assertFalse(signin.body_file(self.path, key).exists())
+
     def test_site_is_concrete_and_redirects_can_be_patterns(self):
         redirects = [
             "http://localhost:5188/account",

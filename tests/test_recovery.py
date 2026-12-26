@@ -1618,8 +1618,11 @@ class Console(Base):
 
     def test_the_bell_says_when_a_protected_project_is_overdue(self):
         self.backed_up()
-        schedule.save_policy(self.store, self.project, self.owner, {"enabled": True})
-        self.clock.shift += 3 * 86400 + 5 * 3600
+        policy = schedule.save_policy(self.store, self.project, self.owner, {"enabled": True})
+        # Five hours after a missed run, regardless of the time the suite starts.
+        now = datetime.fromtimestamp(self.clock(), timezone.utc)
+        overdue = schedule.next_run(policy, now) + timedelta(days=2, hours=5)
+        self.clock.shift += (overdue - now).total_seconds()
         with patch("velte.notices.host_status", lambda root, **kwargs: ({"docker": True, "worker": True, "reason": None}, {})), \
                 patch("velte.notices.report", lambda *a: {"live": "ready", "services": []}):
             told = self.login("owner").get("/api/notifications").json["alerts"]

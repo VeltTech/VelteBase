@@ -1513,6 +1513,23 @@ def app_for(store, *, second_required=False, public_address=None):
                 )
         return pooling_answer(p, after | {"live": True})
 
+    template_origin = public_address.origin if public_address else None
+
+    @app.get("/auth-mail/<ref>/<key>/<token>")
+    def auth_mail(ref, key, token):
+        # Only the versioned static source requested by this project's mailer.
+        if not template_origin or not re.fullmatch("[a-f0-9]{20}", ref):
+            abort(404)
+        source = signin.mail_source(store.root, {"ref": ref}, key, token, template_origin)
+        if source is None:
+            abort(404)
+        return Response(source, mimetype="text/plain")
+
+    def with_templates(result, project):
+        return jsonify(result | {"templates": signin.mail_editor(
+            store.root, project, template_origin, g.member["role"] == "owner"
+        )})
+
     @app.get("/api/projects/<ref>/authentication")
     def read_signin(ref):
         """This project's sign-in settings. Passwords and client secrets are
@@ -1522,7 +1539,7 @@ def app_for(store, *, second_required=False, public_address=None):
         if not p:
             abort(404)
         try:
-            return jsonify(signin.read(store.root, p))
+            return with_templates(signin.read(store.root, p), p)
         except ProvisionError as exc:
             abort(409, str(exc))
 
@@ -1539,8 +1556,11 @@ def app_for(store, *, second_required=False, public_address=None):
         if p["state"] != "ready":
             abort(409, "Sign-in settings can be changed while the project is Ready.")
         try:
+            # Only the authenticated settings endpoint accepts template-sized bodies.
+            request.max_content_length = 64 * 1024
             answer, changed = signin.apply(
-                store.root, p, body().get("values"), owner=g.member["role"] == "owner"
+                store.root, p, body().get("values"), owner=g.member["role"] == "owner",
+                template_origin=template_origin,
             )
         except signin.SigninIssue as exc:
             abort(400, str(exc))
@@ -1553,7 +1573,7 @@ def app_for(store, *, second_required=False, public_address=None):
                     p["id"],
                     "Authentication settings changed: " + ", ".join(changed),
                 )
-        return jsonify(answer)
+        return with_templates(answer, p)
 
     @app.get("/api/projects/<ref>/authentication/apps")
     def read_oauth_apps(ref):

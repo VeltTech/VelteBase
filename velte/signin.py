@@ -12,6 +12,7 @@ Settings the project's own `.env` already names stay there. The rest live in
 """
 
 import re
+import secrets
 import threading
 from pathlib import Path
 
@@ -54,7 +55,12 @@ PROVIDERS = {
     "github": "GitHub",
     "gitlab": "GitLab",
     "bitbucket": "Bitbucket",
-    "azure": "Microsoft",
+    "azure": "Azure",
+    "figma": "Figma",
+    "kakao": "Kakao",
+    "snapchat": "Snapchat",
+    "x": "X",
+    "zoom": "Zoom",
     "discord": "Discord",
     "facebook": "Facebook",
     "twitch": "Twitch",
@@ -79,12 +85,46 @@ HOOKS = {
 
 CAPTCHAS = ("hcaptcha", "turnstile")
 
+# Notification names are the auth service settings, not user-supplied keys.
+NOTIFICATIONS = {
+    "Password": ("PASSWORD_CHANGED", "Your password was changed"),
+    "Email": ("EMAIL_CHANGED", "Your email address was changed"),
+    "Phone": ("PHONE_CHANGED", "Your phone number was changed"),
+    "Linked": ("IDENTITY_LINKED", "A sign-in method was added"),
+    "Unlinked": ("IDENTITY_UNLINKED", "A sign-in method was removed"),
+    "Enrolled": ("MFA_FACTOR_ENROLLED", "An MFA method was added"),
+    "Unenrolled": ("MFA_FACTOR_UNENROLLED", "An MFA method was removed"),
+}
+
 SUBJECTS = {
     "subjectConfirm": ("CONFIRMATION", "Confirm Your Email"),
     "subjectInvite": ("INVITE", "You have been invited"),
     "subjectMagicLink": ("MAGIC_LINK", "Your Magic Link"),
     "subjectRecovery": ("RECOVERY", "Reset Your Password"),
     "subjectEmailChange": ("EMAIL_CHANGE", "Confirm Email Change"),
+    "subjectReauth": ("REAUTHENTICATION", "Confirm your identity"),
+} | {
+    "subject" + key: (name + "_NOTIFICATION", subject)
+    for key, (name, subject) in NOTIFICATIONS.items()
+}
+
+# Only fields the service populates for each kind of email. The console
+# uses the same list to build its insertion buttons.
+LINK_FIELDS = ("ConfirmationURL", "Token", "TokenHash", "SiteURL", "Email", "RedirectTo")
+MAIL_FIELDS = {
+    "subjectConfirm": LINK_FIELDS,
+    "subjectInvite": LINK_FIELDS,
+    "subjectMagicLink": LINK_FIELDS,
+    "subjectRecovery": LINK_FIELDS,
+    "subjectEmailChange": LINK_FIELDS + ("NewEmail", "SendingTo"),
+    "subjectReauth": ("Token", "Email", "SiteURL"),
+    "subjectPassword": ("Email",),
+    "subjectEmail": ("Email", "OldEmail"),
+    "subjectPhone": ("Email", "Phone", "OldPhone"),
+    "subjectLinked": ("Email", "Provider"),
+    "subjectUnlinked": ("Email", "Provider"),
+    "subjectEnrolled": ("Email", "FactorType"),
+    "subjectUnenrolled": ("Email", "FactorType"),
 }
 
 # key: (name in the activity log, file, setting, kind, value when not set)
@@ -118,6 +158,20 @@ SETTINGS = {
         "on",
         False,
     ),
+    "currentPassword": (
+        "require current password", OWN,
+        "GOTRUE_SECURITY_UPDATE_PASSWORD_REQUIRE_CURRENT_PASSWORD", "on", False,
+    ),
+    "magicLink": ("magic links and OTP", OWN, "GOTRUE_EXTERNAL_EMAIL_MAGIC_LINK_ENABLED", "on", True),
+    "otpExpiry": ("email OTP expiration", OWN, "GOTRUE_MAILER_OTP_EXP", ("whole", 1, 86400), 86400),
+    "otpLength": ("email OTP length", OWN, "GOTRUE_MAILER_OTP_LENGTH", ("whole", 6, 10), 6),
+    "smsPerHour": ("SMS per hour", OWN, "GOTRUE_RATE_LIMIT_SMS_SENT", ("whole", 1, 100000), 30),
+    "web3Per5": ("Web3 requests", OWN, "GOTRUE_RATE_LIMIT_WEB3", ("whole", 1, 100000), 30),
+    "lowAalSeconds": (
+        "AAL1 session limit", OWN, "GOTRUE_SESSIONS_ALLOW_LOW_AAL", ("seconds", 0, 31536000), 0,
+    ),
+    "web3Solana": ("Solana sign-in", OWN, "GOTRUE_EXTERNAL_WEB3_SOLANA_ENABLED", "on", False),
+    "web3Ethereum": ("Ethereum sign-in", OWN, "GOTRUE_EXTERNAL_WEB3_ETHEREUM_ENABLED", "on", False),
     "passwordLength": (
         "minimum password length",
         OWN,
@@ -139,7 +193,7 @@ SETTINGS = {
         OWN,
         "GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED",
         "on",
-        False,
+        True,
     ),
     "refreshReuseSeconds": (
         "refresh token reuse interval",
@@ -292,6 +346,12 @@ SETTINGS = {
         "",
     )
     for key, (name, _) in SUBJECTS.items()
+} | {
+    "notify" + key: (
+        "email notification for " + name.lower().replace("_", " "), OWN,
+        "GOTRUE_MAILER_NOTIFICATIONS_" + name + "_ENABLED", "on", False,
+    )
+    for key, (name, _) in NOTIFICATIONS.items()
 }
 
 PLAIN = re.compile(r"[A-Za-z0-9_./:@%+=,~*?&-]*")
@@ -577,6 +637,7 @@ def answer(config, kept):
         # A list, so the page keeps this order.
         "providers": [[key, name] for key, name in PROVIDERS.items()],
         "subjects": {key: default for key, (_, default) in SUBJECTS.items()},
+        "mailFields": MAIL_FIELDS,
         "limits": {
             key: [kind[1], kind[2]]
             for key, (_, _, _, kind, _) in SETTINGS.items()
@@ -1011,7 +1072,87 @@ def owners_only(config, kept, wanted, planned_now):
         )
 
 
-def apply(root, project, wanted, *, owner=True):
+# GoTrue reads custom message bodies over HTTP. Only the configured console
+# origin is used, never an address or filesystem path supplied by the editor.
+def body_file(path, key):
+    return path / ("mail-" + SUBJECTS[key][0].lower() + ".html")
+
+
+def template_key(key):
+    return "GOTRUE_MAILER_TEMPLATES_" + SUBJECTS[key][0]
+
+
+def mail_source(root, project, key, token, origin):
+    """Serve only the current static source. Never render a message with user data."""
+    if not origin or key not in SUBJECTS or not re.fullmatch("[0-9a-f]{48}", token):
+        return None
+    path = directory(root, project)
+    link = origin + "/auth-mail/" + project["ref"] + "/" + key + "/" + token
+    if not secrets.compare_digest(own(path).get(template_key(key), "").encode(), link.encode()):
+        return None
+    try:
+        source = body_file(path, key).read_text(encoding="utf8")
+    except (OSError, UnicodeError):
+        return None
+    # A concurrent edit may have revoked the URL while this request was reading.
+    return source if own(path).get(template_key(key)) == link else None
+
+
+def mail_editor(root, project, origin, owner):
+    """Only owners see editable source. An externally managed template stays external."""
+    if not origin or not owner:
+        return {}
+    path = directory(root, project)
+    kept = own(path)
+    templates = {}
+    for key in SUBJECTS:
+        existing = kept.get(template_key(key))
+        if existing:
+            source = mail_source(root, project, key, existing.rsplit("/", 1)[-1], origin)
+            if source is None:
+                continue
+            templates[key] = source
+        else:
+            templates[key] = ""
+    return templates
+
+
+def prepare_body(root, project, owner, origin, change, mine, labels):
+    if not owner or not origin or not origin.startswith("https://"):
+        raise SigninIssue("Only owners on a hosted Velte console can edit message bodies.")
+    if not isinstance(change, dict):
+        raise SigninIssue("Choose an email template.")
+    key, body = change.get("key"), change.get("body")
+    if not isinstance(key, str) or key not in SUBJECTS or not isinstance(body, str):
+        raise SigninIssue("Choose an email template and enter its HTML.")
+    current = mail_editor(root, project, origin, owner)
+    if key not in current:
+        raise SigninIssue("This template is managed outside Velte.")
+    body = body.strip()
+    if body == current[key]:
+        return None
+    if re.search(r"[\x00\ud800-\udfff]", body) or len(body.encode("utf8")) > 32768:
+        raise SigninIssue("Use up to 32 KB of HTML for this message.")
+    # Restrict the editor to data substitutions. No executable template actions.
+    allowed = "|".join(MAIL_FIELDS[key])
+    remainder = re.sub(r"{{\s*\.(" + allowed + r")\s*}}", "", body)
+    if "{{" in remainder or "}}" in remainder:
+        raise SigninIssue("Use the template variables provided by the editor.")
+    if body and "Token" in MAIL_FIELDS[key]:
+        required = "Token" if key == "subjectReauth" else "(ConfirmationURL|Token|TokenHash)"
+        if not re.search(r"{{\s*\." + required + r"\s*}}", body):
+            raise SigninIssue("Include a verification link or code so the recipient can continue.")
+    if body:
+        mine[template_key(key)] = (
+            origin + "/auth-mail/" + project["ref"] + "/" + key + "/" + secrets.token_hex(24)
+        )
+    else:
+        mine.pop(template_key(key), None)
+    labels.append("email body for " + SUBJECTS[key][0].lower().replace("_", " "))
+    return body_file(directory(root, project), key), body
+
+
+def apply(root, project, wanted, *, owner=True, template_origin=None):
     """Change the settings and start the sign-in service again with them.
 
     Returns what the page is given afterwards and the names of what changed.
@@ -1025,9 +1166,16 @@ def apply(root, project, wanted, *, owner=True):
         raise SigninIssue("Another change to this project's sign-in settings is under way.")
     try:
         config, kept = project_settings(path), own(path)
+        template = None
+        if isinstance(wanted, dict) and "template" in wanted:
+            wanted = dict(wanted)
+            template = wanted.pop("template")
+            if template is None:
+                raise SigninIssue("Choose an email template.")
         env, mine, labels = planned(config, kept, wanted)
         if not owner:
             owners_only(config, kept, wanted, (env, mine))
+        body = prepare_body(root, project, owner, template_origin, template, mine, labels) if template is not None else None
         callback = bare(config.get("API_EXTERNAL_URL", "")).rstrip("/") + "/callback"
         for key in PROVIDERS:
             if mine.get(external(key, "ENABLED")):
@@ -1038,8 +1186,19 @@ def apply(root, project, wanted, *, owner=True):
             return answer(config, kept), []
         callable_hooks(path, project, kept, mine)
         files = [path / ".env", path / OWN_FILE, path / "compose.yml"]
+        if body:
+            files.append(body[0])
         before = [f.read_bytes() if f.is_file() else None for f in files]
         try:
+            if body:
+                file, html = body
+                if html:
+                    draft = file.with_suffix(".html.new")
+                    draft.write_text(html, encoding="utf8", newline="\n")
+                    draft.chmod(0o600)
+                    draft.replace(file)
+                else:
+                    file.unlink(missing_ok=True)
             if env:
                 write_settings(path, env)
             write_own(path, mine)

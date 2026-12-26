@@ -17,6 +17,7 @@ from werkzeug.serving import make_server
 from tests.studio_window_check import Quiet
 from tests.test_signin import Base
 from velte import signin
+from velte.public import Public
 from velte.store import grants, users
 from velte.web import app_for
 
@@ -57,7 +58,8 @@ def check(page, db, home):
 
     def visit(title):
         nav.get_by_role("link", name=title, exact=True).click()
-        expect(page.get_by_role("heading", level=1, name=title, exact=True)).to_be_visible()
+        heading = {"Sessions": "User Sessions", "Multi-Factor": "Multi-Factor Authentication (MFA)"}.get(title, title)
+        expect(page.get_by_role("heading", level=1, name=heading, exact=True)).to_be_visible()
         expect(nav.locator('[aria-current="page"]')).to_contain_text(title)
 
     def confirm(text="Save and restart"):
@@ -163,34 +165,188 @@ def check(page, db, home):
     # An invalid field in another tab must neither block nor contaminate a save.
     visit("Performance")
     duration = page.get_by_role("textbox", name="Longest request", exact=True)
+    request_card = page.locator("#requests")
     duration.fill("121")
-    expect(button("Save changes")).to_be_disabled()
+    expect(request_card.get_by_role("button", name="Save changes")).to_be_disabled()
     visit("Multi-Factor")
-    page.get_by_role("combobox", name="Authenticator apps").select_option("verify")
-    button("Save changes").click()
+    mfa_save = page.locator("#totp").get_by_role("button", name="Save changes")
+    page.get_by_role("combobox", name="TOTP (App Authenticator)").select_option("verify")
+    mfa_save.click()
     confirm()
-    expect(button("Save changes")).to_be_disabled()
+    expect(mfa_save).to_be_disabled()
     assert posts[-1] == {"totp": "verify"} and stored()["totp"] == "verify"
     visit("Performance")
     expect(duration).to_have_value("121")
     button("Discard").click()
     expect(duration).to_have_value("10")
     duration.fill("15")
-    button("Save changes").click()
+    request_card.get_by_role("button", name="Save changes").click()
     confirm()
-    expect(button("Save changes")).to_be_disabled()
+    expect(request_card.get_by_role("button", name="Save changes")).to_be_disabled()
     assert posts[-1] == {"requestSeconds": 15} and stored()["requestSeconds"] == 15
     page.reload()
     expect(duration).to_have_value("15")
 
-    for width, theme in [(1440, "light"), (390, "dark")]:
+
+    # Provider settings use a drawer and a separate restart confirmation.
+    page.set_viewport_size({"width": 1707, "height": 902})
+    visit("Sign In / Providers")
+    page.locator(".auth-provider").filter(has_text="Email").first.click()
+    expect(dialog.get_by_role("switch", name="Enable email provider")).to_be_checked()
+    shot("email-panel")
+    otp = dialog.get_by_role("textbox", name="Email OTP length")
+    otp.fill("11")
+    expect(button("Save changes")).to_be_disabled()
+    otp.fill("7.5")
+    expect(button("Save changes")).to_be_disabled()
+    otp.fill("8")
+    button("Save changes").click()
+    button("Save and restart").click()
+    expect(page.locator(".auth-sheet")).to_be_hidden()
+    assert posts[-1] == {"otpLength": 8} and stored()["otpLength"] == 8
+    button("Third-Party Auth").click()
+    page.locator(".auth-provider").filter(has_text="GitHub").click()
+    expect(dialog).to_contain_text("Callback URL")
+    dialog.get_by_role("switch").click()
+    expect(button("Save changes")).to_be_disabled()
+    dialog.get_by_label("Client ID").fill("fixture-client")
+    dialog.get_by_label("Client Secret").fill("fixture-secret")
+    expect(button("Save changes")).to_be_enabled()
+    shot("github-panel")
+    button("Cancel").click()
+    expect(dialog).to_be_hidden()
+    assert not stored()["providers"]["github"]["enabled"]
+
+    visit("Emails")
+    button("Set up SMTP").click()
+    page.get_by_role("switch", name="Enable custom SMTP").click()
+    expect(page.get_by_label("Sender email address")).to_be_visible()
+    shot("smtp")
+    button("Discard").click()
+    button("Templates").click()
+    page.locator(".mail-option").filter(has_text="Reset password").locator("button").first.click()
+    subject = page.get_by_role("textbox", name="Subject", exact=True)
+    subject.fill("Reset your account password")
+    source = page.get_by_label("Body", exact=True)
+    expect(source).to_be_editable()
+    source.fill("<h2>Account recovery</h2><p>Code</p>")
+    expect(button("Save changes")).to_be_disabled()
+    button("{{ .Token }}").click()
+    expect(button("Save changes")).to_be_enabled()
+    html = "<h2>Account recovery</h2><p>Your code is {{ .Token }}</p>"
+    source.fill(html)
+    button("Preview").click()
+    expect(page.locator(".mail-preview")).to_contain_text("Your code is 123456")
+    shot("preview")
+    button("Save changes").click()
+    confirm()
+    assert posts[-1] == {"subjectRecovery": "Reset your account password",
+                         "template": {"key": "subjectRecovery", "body": html}}
+    assert signin.body_file(db.path, "subjectRecovery").read_text(encoding="utf8") == html
+    page.reload()
+    page.locator(".mail-option").filter(has_text="Reset password").locator("button").first.click()
+    expect(source).to_have_value(html)
+    expect(subject).to_have_value("Reset your account password")
+    button("Cancel").click()
+    expect(page.locator("#security-emails")).to_be_visible()
+    page.get_by_role("switch", name="Password changed").click()
+    button("Save changes").click()
+    confirm()
+    assert posts[-1] == {"notifyPassword": True} and stored()["notifyPassword"]
+
+    visit("Sessions")
+    session = page.get_by_role("textbox", name="Time-box user sessions")
+    session.fill("2")
+    page.get_by_role("textbox", name="Access token expiry time").fill("1800")
+    page.locator("#tokens").get_by_role("button", name="Save changes").click()
+    confirm()
+    assert posts[-1] == {"accessTokenSeconds": 1800} and stored()["sessionSeconds"] == 0
+    expect(session).to_have_value("2")
+    button("Discard").click()
+
+    visit("Passkeys")
+    page.get_by_role("switch", name="Enable Passkey authentication").click()
+    page.get_by_label("Application name", exact=True).fill("Test App")
+    page.get_by_label("Relying party ID", exact=True).fill("example.test")
+    page.get_by_label("Allowed origins", exact=True).fill(SITE)
+    button("Save changes").click()
+    confirm()
+    assert stored()["passkeys"] and stored()["passkeyOrigins"] == [SITE]
+
+    visit("OAuth Server")
+    enable = page.get_by_role("switch", name="Enable the Velte OAuth Server")
+    enable.click()
+    dynamic = page.get_by_role("switch", name="Allow dynamic registration")
+    dynamic.click()
+    button("Save changes").click()
+    confirm()
+    assert stored()["oauthServer"] and stored()["oauthDynamic"]
+    enable.click()
+    expect(page.get_by_text("Turning off OAuth Server", exact=False)).to_be_visible()
+    button("Save changes").click()
+    confirm()
+    assert posts[-1] == {"oauthServer": False, "oauthDynamic": False}
+    assert not stored()["oauthServer"] and not stored()["oauthDynamic"]
+
+    visit("Rate Limits")
+    page.get_by_label("Rate limit for Web3 sign-ups and sign-ins").fill("24")
+    expect(page.get_by_text("288 requests per hour", exact=True)).to_be_visible()
+    page.locator("#limits").get_by_role("button", name="Save changes").click()
+    confirm()
+    assert posts[-1] == {"web3Per5": 24} and stored()["web3Per5"] == 24
+
+    visit("Attack Protection")
+    button("Configure in email provider").click()
+    expect(dialog.get_by_role("switch", name="Prevent use of leaked passwords")).to_be_visible()
+    button("Cancel").click()
+    page.get_by_role("switch", name="Enable CAPTCHA protection").click()
+    page.get_by_label("Provider", exact=True).select_option("turnstile")
+    page.get_by_label("Secret key", exact=True).fill("captcha-example")
+    button("Save changes").click()
+    confirm()
+    assert stored()["captcha"] and stored()["hasCaptchaSecret"]
+    expect(page.get_by_label("Secret key", exact=True)).to_have_value("")
+
+    visit("Auth Hooks")
+    button("Add a new hook").click()
+    shot("choose-hook")
+    dialog.get_by_text("Before user created", exact=True).click()
+    expect(page.get_by_placeholder("my_hook")).to_be_visible()
+    page.get_by_placeholder("my_hook").fill("before_signup")
+    expect(button("Save changes")).to_be_enabled()
+    shot("hook-editor")
+    button("Discard").click()
+    visit("OAuth Apps")
+    search = page.get_by_role("searchbox", name="Search OAuth apps")
+    expect(page.locator(".oauth-open")).to_have_count(2)
+    search.fill("mobile")
+    expect(page.locator(".oauth-open")).to_have_text("Mobile")
+    search.fill("")
+    page.get_by_label("Client Type", exact=True).select_option("confidential")
+    expect(page.locator(".oauth-open")).to_have_text("Website")
+    page.get_by_label("Client Type", exact=True).select_option("")
+    page.get_by_label("Registration Type", exact=True).select_option("dynamic")
+    button("Mobile").click()
+    expect(page.locator(".oauth-grid")).to_contain_text("com.example.app://callback")
+    page.get_by_label("Registration Type", exact=True).select_option("")
+    button("Name").click()
+    expect(page.locator(".oauth-open")).to_have_text(["Website", "Mobile"])
+
+    for width, theme in [(1707, "dark"), (1440, "light"), (390, "dark")]:
         page.set_viewport_size({"width": width, "height": 875})
         page.emulate_media(color_scheme=theme)
         for name in PAGES:
             visit(name)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, name)
+            if width in (1707, 390):
+                shot(name.lower().replace(" / ", "-").replace(" ", "-") + str(width))
             if name in ("URL Configuration", "Sign In / Providers"):
                 shot(("urls" if name.startswith("URL") else "providers") + str(width))
+    visit("Sign In / Providers")
+    page.locator(".auth-provider").filter(has_text="Email").first.click()
+    expect(dialog.get_by_label("Email OTP length")).to_have_value("8")
+    assert dialog.evaluate("node => node.scrollWidth <= node.clientWidth")
+    button("Cancel").click()
     assert not errors, errors
 
 
@@ -210,6 +366,14 @@ def check_read_only(page, db, home, role):
     expect(page.get_by_role("button", name="Add URL")).to_be_disabled()
     expect(page.get_by_role("checkbox").first).to_be_disabled()
     expect(page.locator(".auth-url-actions")).to_have_count(0)
+    nav = page.get_by_role("navigation", name="Authentication", exact=True)
+    nav.get_by_role("link", name="Emails", exact=True).click()
+    page.locator(".mail-option").filter(has_text="Reset password").locator("button").first.click()
+    source = page.get_by_label("Body", exact=True)
+    expect(source).not_to_be_editable()
+    assert "Account recovery" not in source.input_value()
+    page.get_by_role("button", name="SMTP Settings", exact=True).click()
+    expect(page.get_by_role("switch", name="Enable custom SMTP")).to_be_disabled()
 
 
 def run():
@@ -221,9 +385,16 @@ def run():
             patch("velte.web.report", return_value=dict(live="ready", available=True, services=[],
                                                        healthy=11, total=11, reason=None)),
             patch("velte.web.host_status", return_value=(dict(docker=True, worker=True, template=True), None)),
-            patch("velte.web.authdata.apps", return_value={"on": True, "apps": [], "most": 100}),
+            patch("velte.web.authdata.apps", return_value={"on": True, "most": 100, "apps": [
+                dict(id="example-id-1", name="Mobile", kind="public", registered="dynamic",
+                     created="2026-12-01T00:00:00Z", redirects=["com.example.app://callback"]),
+                dict(id="example-id-2", name="Website", kind="confidential", registered="manual",
+                     created="2026-12-02T00:00:00Z", redirects=[SITE + "/callback"]),
+            ]}),
             patch("velte.web.authdata.audit", return_value={"entries": [], "total": 0, "most": 100}),
-            make_server("127.0.0.1", 0, app_for(db.store), request_handler=Quiet, threaded=True) as server,
+            make_server("127.0.0.1", 0, app_for(
+                db.store, public_address=Public("https://console.example.test", "console.example.test", 1)
+            ), request_handler=Quiet, threaded=True) as server,
             sync_playwright() as playwright,
         ):
             browser = playwright.chromium.launch()

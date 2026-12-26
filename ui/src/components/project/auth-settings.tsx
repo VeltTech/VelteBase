@@ -4,7 +4,6 @@ import Link from "next/link";
 import {
   useEffect,
   useId,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -12,10 +11,15 @@ import {
 import {
   ArrowUpRightIcon,
   CaretDownIcon,
-  FloppyDiskIcon,
+  CaretRightIcon, InfoIcon, GoogleLogoIcon, GithubLogoIcon, GitlabLogoIcon,
+  FacebookLogoIcon, SlackLogoIcon, DiscordLogoIcon, LinkedinLogoIcon,
+  TwitchLogoIcon, SpotifyLogoIcon, NotionLogoIcon, WindowsLogoIcon, FigmaLogoIcon,
+  SnapchatLogoIcon, XLogoIcon, GitBranchIcon, VideoCameraIcon, ChatCircleIcon,
+  KeyIcon, EnvelopeSimpleIcon, WalletIcon,
 } from "@phosphor-icons/react";
-import { ActionButton, CopyButton, Notice } from "@/components/bits";
+import { CopyButton, Notice } from "@/components/bits";
 import { AuthSection as Section } from "@/components/project/auth-section";
+import { Actions, Docs, Tabs, Templates, type Values, type Save } from "@/components/project/auth-panels";
 import { UrlConfiguration } from "@/components/project/auth-urls";
 import {
   AuditTrail,
@@ -32,16 +36,14 @@ import { useToast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { api, ApiError, needsRestart, projectPath } from "@/lib/api";
+import { api, needsRestart, projectPath } from "@/lib/api";
 
 type Provider = { enabled: boolean; clientId: string; hasSecret: boolean };
 type Kept = boolean | number | string | string[];
@@ -61,6 +63,8 @@ type Told = {
   hooks: string[];
   providers: [string, string][];
   subjects: Record<string, string>;
+  mailFields: Record<string, string[]>;
+  templates?: Record<string, string>;
   limits: Record<string, [number, number]>;
 };
 
@@ -80,8 +84,6 @@ type Group = {
   fields: Field[];
   /** The fields are shown and saved only while this switch is on. */
   when?: string;
-  /** These fields stay, whatever the switch says. */
-  always?: string[];
 };
 
 /** Every page of Authentication that is Velte's own: its name in the address,
@@ -90,17 +92,17 @@ export const AUTH_PAGES = [
   [
     "apps",
     "OAuth Apps",
-    "Manage applications that use this project for OAuth sign-in.",
+    "",
   ],
   [
     "emails",
     "Emails",
-    "Configure your SMTP server and authentication email subjects.",
+    "Configure the emails your users receive and how they are sent.",
   ],
   [
     "signin",
     "Sign In / Providers",
-    "Manage account creation, password requirements and sign-in providers.",
+    "Configure authentication providers and login methods for your users.",
   ],
   [
     "passkeys",
@@ -110,15 +112,15 @@ export const AUTH_PAGES = [
   [
     "oauth",
     "OAuth Server",
-    "Configure your project as an OAuth identity provider.",
+    "Configure your project as an identity provider for third-party applications.",
   ],
   ["sessions", "Sessions", "Manage session duration, refresh tokens and access token expiry."],
   [
     "limits",
     "Rate Limits",
-    "Control how often users and applications can make authentication requests.",
+    "Protect your application from bursts of traffic and abuse.",
   ],
-  ["mfa", "Multi-Factor", "Manage additional verification methods for sign-in."],
+  ["mfa", "Multi-Factor", "Require additional verification factors when users sign in."],
   [
     "urls",
     "URL Configuration",
@@ -127,9 +129,9 @@ export const AUTH_PAGES = [
   [
     "protection",
     "Attack Protection",
-    "Protect sign-in and registration from bots and compromised passwords.",
+    "Configure security settings to protect your project from attacks.",
   ],
-  ["hooks", "Auth Hooks", "Customize authentication with database functions or webhooks."],
+  ["hooks", "Auth Hooks", "Customize your authentication flow."],
   [
     "audit",
     "Audit Logs",
@@ -176,482 +178,138 @@ const TOOLS = {
   policies: ["Policies", STUDIO.policies],
 } as const;
 
-const SUBJECTS: [string, string][] = [
-  ["subjectConfirm", "Confirm sign-up"],
-  ["subjectInvite", "Invitation"],
-  ["subjectMagicLink", "Magic link"],
-  ["subjectRecovery", "Password reset"],
-  ["subjectEmailChange", "Email address change"],
-];
-
+const toggle = (key: string, label: string, help: string): Field => ({ kind: "toggle", key, label, help });
+const number = (key: string, label: string, help: string, unit: string, scale = 1, never = false): Field =>
+  ({ kind: "number", key, label, help, unit, scale, never });
+const textField = (key: string, label: string, help: string, placeholder = ""): Field =>
+  ({ kind: "text", key, label, help, placeholder });
 const GROUPS: Record<PageId, Group[]> = {
   signin: [
-    {
-      id: "signups",
-      title: "User sign-ups",
-      fields: [
-        {
-          kind: "toggle",
-          key: "signups",
-          label: "Allow new users to sign up",
-          help: "When this is off, only people who already have an account can sign in. You can still add a user by hand under Authentication, Users.",
-        },
-        {
-          kind: "toggle",
-          key: "confirmEmail",
-          label: "Confirm email",
-          help: "A new user has to open the link in a confirmation email before they can sign in. When this is off, a new account works straight away.",
-        },
-        {
-          kind: "toggle",
-          key: "anonymous",
-          label: "Allow anonymous sign-ins",
-          help: "Lets your application sign a visitor in with no email or password, as a temporary user of their own.",
-        },
-        {
-          kind: "toggle",
-          key: "manualLinking",
-          label: "Allow manual linking",
-          help: "Lets a signed-in user add another way of signing in to their own account from your application.",
-        },
-      ],
-    },
-    {
-      id: "email",
-      title: "Email and password",
-      fields: [
-        {
-          kind: "toggle",
-          key: "emailSignIn",
-          label: "Email sign-in",
-          help: "People sign up and sign in with an email address and a password, or with a link sent by email.",
-        },
-        {
-          kind: "toggle",
-          key: "secureEmailChange",
-          label: "Secure email change",
-          help: "A change of email address has to be confirmed from both the old address and the new one. When this is off, only from the new one.",
-        },
-        {
-          kind: "toggle",
-          key: "securePasswordChange",
-          label: "Secure password change",
-          help: "A user who signed in more than 24 hours ago has to confirm with a code sent by email before changing their password.",
-        },
-        {
-          kind: "number",
-          key: "passwordLength",
-          label: "Minimum password length",
-          unit: "characters",
-        },
-        {
-          kind: "choice",
-          key: "passwordCharacters",
-          label: "Password requirements",
-          help: "What a new password must contain.",
-          options: [
-            ["any", "No required characters"],
-            ["letters_digits", "Letters and digits"],
-            ["mixed_digits", "Lowercase, uppercase and digits"],
-            [
-              "mixed_digits_symbols",
-              "Lowercase, uppercase, digits and symbols",
-            ],
-          ],
-        },
-      ],
-    },
+    { id: "signups", title: "User Signups", fields: [
+      toggle("signups", "Allow new users to sign up", "When disabled, only existing users can sign in to your application."),
+      toggle("manualLinking", "Allow manual linking", "Let signed-in users link another identity to their account."),
+      toggle("anonymous", "Allow anonymous sign-ins", "Let users start a session without an email address or password."),
+      toggle("confirmEmail", "Confirm email", "Require users to verify their email address before signing in for the first time."),
+    ] },
+    { id: "email", title: "Email", fields: [
+      toggle("emailSignIn", "Enable email provider", "Allow users to sign up and sign in with their email."),
+      toggle("secureEmailChange", "Secure email change", "Require confirmation from both addresses when an email changes."),
+      toggle("securePasswordChange", "Secure password change", "Require recent authentication before a password change."),
+      toggle("currentPassword", "Require current password when updating", "Ask for the existing password before accepting a new one."),
+      toggle("leakedPasswords", "Prevent use of leaked passwords", "Check new passwords against the Have I Been Pwned service."),
+      number("passwordLength", "Minimum password length", "Longer passwords help protect accounts.", "characters"),
+      { kind: "choice", key: "passwordCharacters", label: "Password requirements", options: [
+        ["any", "No required characters"], ["letters_digits", "Letters and digits"],
+        ["mixed_digits", "Uppercase, lowercase and digits"],
+        ["mixed_digits_symbols", "Mixed case, digits and symbols"],
+      ] },
+      toggle("magicLink", "Enable magic links and email OTP", "Allow users to sign in with a link or one-time code."),
+      number("otpExpiry", "Email OTP expiration", "How long a code remains valid.", "seconds"),
+      number("otpLength", "Email OTP length", "Number of digits in the code.", "digits"),
+    ] },
+    { id: "wallet", title: "Web3 Wallet", fields: [
+      toggle("web3Ethereum", "Ethereum", "Allow users to sign in with an Ethereum wallet."),
+      toggle("web3Solana", "Solana", "Allow users to sign in with a Solana wallet."),
+    ] },
   ],
   emails: [
-    {
-      id: "mail",
-      title: "Mail server",
-      about:
-        "Velte sends no email by itself. Connect a mail server (SMTP) and this project sends its confirmation, password reset, magic link and invitation emails through it.",
-      when: "mail",
-      fields: [
-        {
-          kind: "toggle",
-          key: "mail",
-          label: "Send email through a mail server",
-          help: "While this is off, anything that needs an email fails, and new accounts are confirmed without one.",
-        },
-        {
-          kind: "text",
-          key: "mailFrom",
-          label: "Sender email address",
-          help: "The address emails come from.",
-          placeholder: "noreply@example.com",
-        },
-        {
-          kind: "text",
-          key: "mailName",
-          label: "Sender name",
-          help: "The name shown beside that address.",
-          placeholder: "Your application",
-        },
-        {
-          kind: "text",
-          key: "mailHost",
-          label: "Host",
-          help: "A mail server running on this computer is reached as host.docker.internal.",
-          placeholder: "smtp.example.com",
-          mono: true,
-        },
-        { kind: "number", key: "mailPort", label: "Port", unit: "" },
-        {
-          kind: "text",
-          key: "mailUser",
-          label: "Username",
-          help: "Leave empty for a server that asks for none.",
-          mono: true,
-        },
-        {
-          kind: "secret",
-          key: "mailPassword",
-          has: "hasMailPassword",
-          label: "Password",
-          help: "Kept in the project's own settings file. It is never shown again.",
-        },
-        {
-          kind: "number",
-          key: "mailGapSeconds",
-          label: "Minimum time between emails to one person",
-          help: "A second email to the same address inside this time is refused.",
-          unit: "seconds",
-        },
-      ],
-    },
-    {
-      id: "subjects",
-      title: "Subject lines",
-      about:
-        "The subject of each email this project sends. Leave one empty to use the standard subject shown in it.",
-      fields: SUBJECTS.map(([key, label]) => ({ kind: "text", key, label })),
-    },
+    { id: "mail", title: "SMTP Settings", when: "mail", fields: [
+      toggle("mail", "Enable custom SMTP", "Send authentication emails through your own SMTP provider."),
+      textField("mailFrom", "Sender email address", "The verified address that appears in the From field.", "support@example.com"),
+      textField("mailName", "Sender name", "The name recipients see in their inbox."),
+      textField("mailHost", "Host", "Host name of your email server.", "smtp.example.com"),
+      number("mailPort", "Port", "Use the port supplied by your SMTP provider.", ""),
+      textField("mailUser", "Username", "Leave blank if your server does not require a username."),
+      { kind: "secret", key: "mailPassword", has: "hasMailPassword", label: "Password", help: "Only enter a value to set or replace the password." },
+    ] },
   ],
   sessions: [
-    {
-      id: "refresh",
-      title: "Refresh tokens",
-      fields: [
-        {
-          kind: "toggle",
-          key: "refreshRotation",
-          label: "Detect and revoke potentially compromised refresh tokens",
-          help: "If a refresh token that was replaced some time ago turns up again, the whole session is ended, on the grounds that the token may have been stolen.",
-        },
-        {
-          kind: "number",
-          key: "refreshReuseSeconds",
-          label: "Refresh token reuse interval",
-          help: "For this long after a refresh token is replaced, using it again is let through. It covers an application that sends the same renewal twice.",
-          unit: "seconds",
-        },
-      ],
-    },
-    {
-      id: "sessions",
-      title: "User sessions",
-      about:
-        "A session is checked when it renews its access token, so an end takes hold once the current access token runs out.",
-      fields: [
-        {
-          kind: "toggle",
-          key: "singleSession",
-          label: "Enforce a single session per user",
-          help: "Signing in ends that user's earlier sessions on other devices.",
-        },
-        {
-          kind: "number",
-          key: "sessionSeconds",
-          label: "Time-box user sessions",
-          help: "A session ends this long after sign-in, however active the user is. 0 means never.",
-          unit: "hours",
-          scale: 3600,
-          never: true,
-        },
-        {
-          kind: "number",
-          key: "idleSeconds",
-          label: "Inactivity timeout",
-          help: "A session ends when it has not been renewed for this long. 0 means never.",
-          unit: "hours",
-          scale: 3600,
-          never: true,
-        },
-      ],
-    },
-    {
-      id: "tokens",
-      title: "Access tokens",
-      fields: [
-        {
-          kind: "number",
-          key: "accessTokenSeconds",
-          label: "Access token lifetime",
-          help: "How long each access token works before the client library renews it. Shorter means a sign-out or an ended session takes hold sooner.",
-          unit: "seconds",
-        },
-      ],
-    },
+    { id: "sessions", title: "User Sessions", fields: [
+      toggle("singleSession", "Enforce single session per user", "Keep only the most recent session for each user when tokens renew."),
+      number("sessionSeconds", "Time-box user sessions", "End a session after this period regardless of activity. Set to 0 for no limit.", "hours", 3600, true),
+      number("idleSeconds", "Inactivity timeout", "End sessions that have not refreshed within this period. Set to 0 for no limit.", "hours", 3600, true),
+    ] },
+    { id: "tokens", title: "Access Tokens", fields: [
+      number("accessTokenSeconds", "Access token expiry time", "Time before the client must refresh its access token.", "seconds"),
+    ] },
+    { id: "refresh", title: "Refresh Tokens", fields: [
+      toggle("refreshRotation", "Detect and revoke potentially compromised refresh tokens", "End the session if a replaced refresh token is used outside the reuse interval."),
+      number("refreshReuseSeconds", "Refresh token reuse interval", "Allow retries within this window to handle concurrent requests.", "seconds"),
+    ] },
   ],
   limits: [
-    {
-      id: "email-limit",
-      title: "Email",
-      fields: [
-        {
-          kind: "number",
-          key: "emailsPerHour",
-          label: "Emails sent",
-          help: "The most emails this project sends in an hour, to everyone together.",
-          unit: "an hour",
-        },
-      ],
-    },
-    {
-      id: "address-limits",
-      title: "Requests by client address",
-      about:
-        "For the three five-minute limits, an address can always make a burst of 30 requests, and after the burst it gets the number below, spread over five minutes. Anonymous sign-ins have no burst.",
-      when: "limitByAddress",
-      fields: [
-        {
-          kind: "toggle",
-          key: "limitByAddress",
-          label: "Limit requests by client address",
-          help: "While this is off, none of these limits is applied. An application that signs its users in from its own server calls from one address for all of them, so give it room before turning this on.",
-        },
-        {
-          kind: "number",
-          key: "tokensPer5",
-          label: "Sign-ins and session renewals",
-          help: "Password sign-ins and refresh token renewals.",
-          unit: "every 5 minutes",
-        },
-        {
-          kind: "number",
-          key: "signInsPer5",
-          label: "Sign-ups, email links and codes",
-          help: "Requests to sign up, or to be sent a sign-in link or code.",
-          unit: "every 5 minutes",
-        },
-        {
-          kind: "number",
-          key: "verifyPer5",
-          label: "Verifications",
-          help: "Opening a confirmation link or entering a code.",
-          unit: "every 5 minutes",
-        },
-        {
-          kind: "number",
-          key: "anonymousPerHour",
-          label: "Anonymous sign-ins",
-          help: "Exactly this many from one address in an hour.",
-          unit: "an hour",
-        },
-      ],
-    },
+    { id: "limits", title: "Rate limits", fields: [
+      number("emailsPerHour", "Rate limit for sending emails", "Maximum emails sent across your project each hour.", "emails/h"),
+      number("smsPerHour", "Rate limit for sending SMS messages", "Maximum messages sent each hour when SMS is configured.", "sms/h"),
+      number("tokensPer5", "Rate limit for sign-ins and token refreshes", "Password sign-ins and session renewals per IP address.", "requests/5 min"),
+      number("verifyPer5", "Rate limit for token verifications", "OTP and magic link verification requests per IP address.", "requests/5 min"),
+      number("anonymousPerHour", "Rate limit for anonymous users", "Anonymous sign-ins per IP address each hour.", "requests/h"),
+      number("signInsPer5", "Rate limit for sign-ups and one-time codes", "Requests for email links and codes per IP address.", "requests/5 min"),
+      number("web3Per5", "Rate limit for Web3 sign-ups and sign-ins", "Wallet authentication requests per IP address.", "requests/5 min"),
+      number("mailGapSeconds", "Minimum interval per user", "Time between emails to the same address when custom SMTP is enabled.", "seconds"),
+    ] },
+    { id: "address-limits", title: "IP Address Forwarding", fields: [
+      toggle("limitByAddress", "Limit requests by client address", "Enable the per-IP limits above using the address reported by the project gateway. Requests from the same application server share a limit."),
+    ] },
   ],
   mfa: [
-    {
-      id: "totp",
-      title: "Authenticator app (TOTP)",
-      about:
-        "Your application adds the second step with the client library's mfa functions. These settings decide whether the project accepts it.",
-      fields: [
-        {
-          kind: "choice",
-          key: "totp",
-          label: "Authenticator apps",
-          help: "Verify only: no new one can be added, and the ones users already have keep working.",
-          options: [
-            ["enabled", "Enabled"],
-            ["verify", "Verify only"],
-            ["disabled", "Disabled"],
-          ],
-        },
-        {
-          kind: "number",
-          key: "maxFactors",
-          label: "Second steps per user",
-          help: "How many a single user may add.",
-          unit: "",
-        },
-      ],
-    },
+    { id: "totp", title: "Verification methods", fields: [
+      { kind: "choice", key: "totp", label: "TOTP (App Authenticator)", help: "Verify only lets existing users keep using their factors while preventing new enrollments.", options: [
+        ["enabled", "Enabled"], ["verify", "Verify only"], ["disabled", "Disabled"],
+      ] },
+      number("maxFactors", "Maximum number of per-user MFA factors", "Limit the number of factors a user may enroll.", "factors"),
+    ] },
+    { id: "enhanced", title: "Enhanced MFA Security", fields: [
+      number("lowAalSeconds", "Limit duration of AAL1 sessions", "For users with MFA, limit the time before a second factor is required. Set to 0 for no limit.", "minutes", 60, true),
+    ] },
   ],
-  urls: [], // The site and the redirect list are saved independently.
   passkeys: [
-    {
-      id: "passkeys",
-      title: "Passkeys",
-      about:
-        "Set the relying party name, domain and permitted origins for passkeys.",
-      when: "passkeys",
-      fields: [
-        { kind: "toggle", key: "passkeys", label: "Allow passkeys" },
-        {
-          kind: "text",
-          key: "passkeyName",
-          label: "Application name",
-          help: "Shown by the browser or the device when it asks to create a passkey.",
-          placeholder: "Your application",
-        },
-        {
-          kind: "text",
-          key: "passkeyDomain",
-          label: "Domain",
-          help: "The domain your application runs on, with no https:// and no port. For development on this computer, localhost. A passkey made for one domain does not work on another.",
-          placeholder: "localhost",
-          mono: true,
-        },
-        {
-          kind: "list",
-          key: "passkeyOrigins",
-          label: "Origins",
-          help: "The addresses your application is opened at, one on each line.",
-          placeholder: "http://localhost:3000",
-        },
-      ],
-    },
+    { id: "passkeys", title: "Passkeys", when: "passkeys", fields: [
+      toggle("passkeys", "Enable Passkey authentication", "Allow users to sign in using a passkey on a trusted device."),
+      textField("passkeyName", "Application name", "Shown when users create or use a passkey.", "Your application"),
+      textField("passkeyDomain", "Relying party ID", "Enter a domain without a scheme or port.", "example.com"),
+      { kind: "list", key: "passkeyOrigins", label: "Allowed origins", help: "Enter one origin per line, including the scheme and port if applicable.", placeholder: "https://app.example.com" },
+    ] },
   ],
-  apps: [],
-  hooks: [],
   oauth: [
-    {
-      id: "oauth-server",
-      title: "OAuth server",
-      about:
-        "Register clients under OAuth Apps and choose a consent page for authorization requests.",
-      when: "oauthServer",
-      fields: [
-        {
-          kind: "toggle",
-          key: "oauthServer",
-          label: "Turn the OAuth server on",
-          help: "While it is off, the addresses below answer that it is disabled, and no application can sign anyone in through this project.",
-        },
-        {
-          kind: "text",
-          key: "oauthConsentPath",
-          label: "Consent page",
-          help: "A page of your own site, added to the site URL. People are sent there to approve an application. The page shows who is asking, and tells this project the answer through the client library.",
-          placeholder: "/oauth/consent",
-          mono: true,
-        },
-        {
-          kind: "toggle",
-          key: "oauthDynamic",
-          label: "Allow dynamic registration",
-          help: "Lets an application register itself, with nobody adding it under OAuth Apps first. Tools that follow the Model Context Protocol do this. Anyone who can reach this project can then register one, so your consent page has to say clearly who is asking.",
-        },
-      ],
-    },
+    { id: "oauth-server", title: "OAuth Server", when: "oauthServer", fields: [
+      toggle("oauthServer", "Enable the Velte OAuth Server", "Let other applications request access using accounts from this project."),
+      textField("oauthConsentPath", "Consent page", "Path on your site where users review and approve access.", "/oauth/consent"),
+      toggle("oauthDynamic", "Allow dynamic registration", "Allow applications to register themselves. Your consent page must clearly identify the requesting application."),
+    ] },
   ],
   protection: [
-    {
-      id: "captcha",
-      title: "CAPTCHA protection",
-      about:
-        "Has sign-up, sign-in and password-reset forms prove that a person is filling them in. You need an account with hCaptcha or Cloudflare Turnstile, and your forms have to show its challenge and pass the answer along.",
-      when: "captcha",
-      fields: [
-        {
-          kind: "toggle",
-          key: "captcha",
-          label: "Turn CAPTCHA protection on",
-          help: "While it is on, a sign-up, sign-in or password reset that carries no CAPTCHA answer is turned away. Add the challenge to your forms first.",
-        },
-        {
-          kind: "choice",
-          key: "captchaProvider",
-          label: "Provider",
-          options: [
-            ["hcaptcha", "hCaptcha"],
-            ["turnstile", "Cloudflare Turnstile"],
-          ],
-        },
-        {
-          kind: "secret",
-          key: "captchaSecret",
-          has: "hasCaptchaSecret",
-          label: "Secret key",
-          help: "From the provider's dashboard. The site key goes in your application, not here.",
-        },
-      ],
-    },
-    {
-      id: "leaked",
-      title: "Leaked passwords",
-      fields: [
-        {
-          kind: "toggle",
-          key: "leakedPasswords",
-          label: "Refuse passwords found in known leaks",
-          help: "Each new password is checked against the public list at haveibeenpwned.com. Only the first five characters of a fingerprint of the password leave this computer, never the password itself. This needs an internet connection.",
-        },
-      ],
-    },
+    { id: "captcha", title: "Bot and Abuse Protection", when: "captcha", fields: [
+      toggle("captcha", "Enable CAPTCHA protection", "Require a CAPTCHA response during sign-up, sign-in and password recovery. Add the challenge to your forms first."),
+      { kind: "choice", key: "captchaProvider", label: "Provider", options: [["hcaptcha", "hCaptcha"], ["turnstile", "Cloudflare Turnstile"]] },
+      { kind: "secret", key: "captchaSecret", has: "hasCaptchaSecret", label: "Secret key", help: "Use your provider’s secret key here and the site key in your application." },
+    ] },
   ],
   audit: [
-    {
-      id: "audit",
-      title: "Audit trail",
-      fields: [
-        {
-          kind: "toggle",
-          key: "auditLogs",
-          label: "Record sign-in events in the database",
-          help: "Each sign-up, sign-in, sign-out and change to a user is written to the table auth.audit_log_entries. While this is off nothing new is written, and what is already there stays.",
-        },
-      ],
-    },
+    { id: "audit", title: "Settings", fields: [
+      toggle("auditLogs", "Write audit logs to the database", "Store new sign-ins, registrations and account changes in auth.audit_log_entries. Existing entries are preserved."),
+    ] },
   ],
   performance: [
-    {
-      id: "requests",
-      title: "Requests",
-      fields: [
-        {
-          kind: "number",
-          key: "requestSeconds",
-          label: "Longest request",
-          help: "A request to the sign-in service that takes longer than this is stopped and told to try again. 10 or more is a safe choice: sending an email, or checking a password against known leaks, can take a few seconds.",
-          unit: "seconds",
-        },
-      ],
-    },
-    {
-      id: "connections",
-      title: "Database connections",
-      fields: [
-        {
-          kind: "number",
-          key: "dbConnections",
-          label: "Most connections at once",
-          help: "How many connections the sign-in service may hold open to this project's database. 0 sets no limit. A limit leaves room for your own application when many people sign in at once; sign-ins beyond it wait their turn.",
-          unit: "connections",
-          never: true,
-        },
-      ],
-    },
+    { id: "requests", title: "Request duration", fields: [
+      number("requestSeconds", "Longest request", "Maximum time for an authentication request. Allow at least 10 seconds for email delivery.", "seconds"),
+    ] },
+    { id: "connections", title: "Connection management", fields: [
+      number("dbConnections", "Maximum connections", "Maximum number of database connections for authentication. Set to 0 for no limit.", "connections", 1, true),
+    ] },
   ],
+  urls: [], hooks: [], apps: [],
 };
 
-const FIELDS = Object.entries(GROUPS).flatMap(([page, groups]) =>
-  groups.flatMap((group) => group.fields.map((field) => ({ field, group, page }))),
-);
+const FIELDS = Object.values(GROUPS).flatMap(groups => groups.flatMap(group => group.fields));
 
 type Form = Record<string, string | boolean>;
-type Draft = { enabled: boolean; clientId: string; secret: string };
 
 const trimmed = (n: number) => String(Number(n.toFixed(4)));
 
 function formOf(told: Told): Form {
   const form: Form = { siteUrl: told.values.siteUrl };
-  for (const { field } of FIELDS) {
+  for (const field of FIELDS) {
     const value = told.values[field.key];
     if (field.kind === "toggle") form[field.key] = value === true;
     else if (field.kind === "number")
@@ -664,20 +322,11 @@ function formOf(told: Told): Form {
   return form;
 }
 
-const draftsOf = (told: Told): Record<string, Draft> =>
-  Object.fromEntries(
-    Object.entries(told.values.providers).map(([key, one]) => [
-      key,
-      { enabled: one.enabled, clientId: one.clientId, secret: "" },
-    ]),
-  );
-
 /** Whether a field is shown and saved, given the switch of its group. */
 const live = (group: Group, field: Field, form: Form) =>
   !group.when ||
   field.key === group.when ||
-  form[group.when] === true ||
-  Boolean(group.always?.includes(field.key));
+  form[group.when] === true;
 
 /** What a number field holds, or why it cannot be used. */
 function numberOf(field: Field & { kind: "number" }, text: string, told: Told) {
@@ -690,6 +339,7 @@ function numberOf(field: Field & { kind: "number" }, text: string, told: Told) {
     " to " +
     trimmed(high / scale);
   if (!/^\d+(\.\d+)?$/.test(text.trim())) return { range, value: null };
+  if (scale === 1 && !Number.isInteger(Number(text))) return { range: "a whole number from " + range, value: null };
   const value = Math.round(Number(text) * scale);
   const inside =
     (field.never && value === 0) || (value >= least && value <= high);
@@ -718,19 +368,8 @@ function Toggle({
       aria-describedby={describedBy}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={
-        "relative inline-flex h-6 w-10 shrink-0 items-center rounded-full outline-none transition-colors duration-200 after:absolute after:-inset-2.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50 " +
-        (checked ? "bg-primary" : "bg-muted-foreground/30")
-      }
-    >
-      <span
-        aria-hidden
-        className={
-          "size-5 rounded-full bg-background shadow-sm transition-transform duration-200 ease-out motion-reduce:transition-none " +
-          (checked ? "translate-x-[1.125rem]" : "translate-x-0.5")
-        }
-      />
-    </button>
+      className="auth-toggle"
+    />
   );
 }
 
@@ -789,42 +428,21 @@ function Row({
     );
   if (field.kind === "number") {
     const { range, value: number } = numberOf(field, String(value), told);
+    const invalid = number === null;
+    const estimate = !invalid && field.unit === "requests/5 min" ? number * 12 + " requests per hour" : "";
     return (
-      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 py-4">
-        <div className="min-w-0 flex-1 basis-64">
-          {label}
-          {help}
-        </div>
-        <div>
-          <div className="flex items-center gap-2.5">
-            <Input
-              id={id}
-              inputMode="decimal"
-              autoComplete="off"
-              className="w-24 tabular-nums"
-              value={String(value)}
-              disabled={locked}
-              aria-invalid={number === null}
-              aria-describedby={
-                id + "-range" + (help ? " " + id + "-help" : "")
-              }
-              onChange={(event) => set(field.key, event.target.value.trim())}
-            />
-            {field.unit && (
-              <span className="text-[0.8125rem] text-muted-foreground">
-                {field.unit}
-              </span>
-            )}
+      <div className="auth-input-row">
+        <div>{label}{help}</div>
+        <div className="min-w-0">
+          <div className="auth-measure" data-invalid={invalid}>
+            <Input id={id} inputMode="decimal" autoComplete="off" value={String(value)}
+              disabled={locked} aria-invalid={invalid}
+              aria-describedby={id + "-range" + (help ? " " + id + "-help" : "")}
+              onChange={event => set(field.key, event.target.value.trim())} />
+            {field.unit && <span>{field.never && number === 0 ? (field.key === "dbConnections" ? "unlimited" : "never") : field.unit}</span>}
           </div>
-          <p
-            id={id + "-range"}
-            className={
-              "mt-1.5 text-xs tabular-nums " +
-              (number === null ? "text-destructive" : "text-muted-foreground")
-            }
-          >
-            {number === null ? "Enter " : ""}
-            {range}
+          <p id={id + "-range"} className={invalid ? "auth-error" : estimate ? "auth-estimate" : "sr-only"}>
+            {invalid ? "Enter " + range : estimate || range}
           </p>
         </div>
       </div>
@@ -833,7 +451,7 @@ function Row({
   if (field.kind === "choice") {
     const custom = value === "custom";
     return (
-      <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 py-4">
+      <div className="auth-input-row">
         <div className="min-w-0 flex-1 basis-64">
           {label}
           {help}
@@ -845,7 +463,7 @@ function Row({
             disabled={locked}
             aria-describedby={help ? id + "-help" : undefined}
             onChange={(event) => set(field.key, event.target.value)}
-            className={CONTROL + " appearance-none pr-9"}
+            className={CONTROL + " min-w-0 w-full appearance-none pr-9"}
           >
             {custom && <option value="custom">Set outside Velte</option>}
             {field.options.map(([key, text]) => (
@@ -913,158 +531,221 @@ function Row({
   );
 }
 
-function Providers({
-  told,
-  drafts,
-  setDrafts,
-  locked,
-}: {
-  told: Told;
-  drafts: Record<string, Draft>;
-  setDrafts: (next: Record<string, Draft>) => void;
-  locked: boolean;
-}) {
-  const [open, setOpen] = useState<string | null>(null);
-  const id = useId();
-  return (
-    <Section
-      id="providers"
-      title="Auth providers"
-      about="Configure your provider with this callback URL, then enter its client ID and secret below."
-    >
-      <div className="flex max-w-xl items-center gap-1 rounded-md border bg-muted/40 py-1 pl-3 pr-1">
-        <span
-          translate="no"
-          className="min-w-0 flex-1 truncate font-mono text-[0.8125rem]"
-        >
-          {told.callback}
-        </span>
-        <CopyButton value={told.callback} what="callback address" />
-      </div>
-      <ul className="mt-5 divide-y border-t">
-        {told.providers.map(([key, name]) => {
-          const draft = drafts[key];
-          const saved = told.values.providers[key];
-          const shown = open === key;
-          const change = (part: Partial<Draft>) =>
-            setDrafts({ ...drafts, [key]: { ...draft, ...part } });
-          const ready =
-            Boolean(draft.clientId.trim()) &&
-            (saved.hasSecret || Boolean(draft.secret));
-          return (
-            <li key={key}>
-              <button
-                type="button"
-                aria-expanded={shown}
-                aria-controls={id + key}
-                onClick={() => setOpen(shown ? null : key)}
-                className="flex w-full items-center gap-3 rounded-sm py-3 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span className="font-medium">{name}</span>
-                <span
-                  className={
-                    "ml-auto text-[0.8125rem] " +
-                    (draft.enabled
-                      ? "text-foreground"
-                      : "text-muted-foreground")
-                  }
-                >
-                  {draft.enabled ? "On" : "Off"}
-                </span>
-                <CaretDownIcon
-                  aria-hidden
-                  className={
-                    "size-3.5 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none " +
-                    (shown ? "rotate-180" : "")
-                  }
-                />
-              </button>
-              {shown && (
-                <div id={id + key} className="grid gap-4 pb-5 sm:grid-cols-2">
-                  <div>
-                    <label
-                      htmlFor={id + key + "c"}
-                      className="text-sm font-medium"
-                    >
-                      Client ID
-                    </label>
-                    <Input
-                      id={id + key + "c"}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={locked}
-                      value={draft.clientId}
-                      onChange={(event) =>
-                        change({ clientId: event.target.value })
-                      }
-                      className="mt-2 font-mono text-[0.8125rem]"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor={id + key + "s"}
-                      className="text-sm font-medium"
-                    >
-                      Client secret
-                    </label>
-                    <Input
-                      id={id + key + "s"}
-                      type="password"
-                      autoComplete="new-password"
-                      disabled={locked}
-                      placeholder={
-                        saved.hasSecret
-                          ? "Saved. Type a new one to replace it."
-                          : ""
-                      }
-                      value={draft.secret}
-                      onChange={(event) =>
-                        change({ secret: event.target.value })
-                      }
-                      className="mt-2"
-                    />
-                  </div>
-                  <div className="flex items-center gap-3 sm:col-span-2">
-                    <Toggle
-                      id={id + key + "e"}
-                      checked={draft.enabled}
-                      disabled={locked || (!ready && !draft.enabled)}
-                      onChange={(enabled) => change({ enabled })}
-                    />
-                    <label htmlFor={id + key + "e"} className="text-sm">
-                      Let people sign in with {name}
-                    </label>
-                    {!ready && (
-                      <span className="text-[0.8125rem] text-muted-foreground">
-                        Needs the client ID and the client secret.
-                      </span>
-                    )}
-                  </div>
-                </div>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    </Section>
-  );
+const LOGOS: Record<string, typeof GoogleLogoIcon> = {
+  email: EnvelopeSimpleIcon, wallet: WalletIcon, google: GoogleLogoIcon, github: GithubLogoIcon,
+  gitlab: GitlabLogoIcon, facebook: FacebookLogoIcon, slack_oidc: SlackLogoIcon, discord: DiscordLogoIcon,
+  linkedin_oidc: LinkedinLogoIcon, twitch: TwitchLogoIcon, spotify: SpotifyLogoIcon, notion: NotionLogoIcon,
+  azure: WindowsLogoIcon, figma: FigmaLogoIcon, snapchat: SnapchatLogoIcon, x: XLogoIcon,
+  bitbucket: GitBranchIcon, zoom: VideoCameraIcon, kakao: ChatCircleIcon,
+};
+
+function changes(group: Group, form: Form, told: Told) {
+  const values: Values = {};
+  let invalid = false;
+  for (const field of group.fields) {
+    if (!live(group, field, form)) continue;
+    const text = form[field.key];
+    let value: Kept;
+    if (field.kind === "toggle") value = text === true;
+    else if (field.kind === "number") {
+      const result = numberOf(field, String(text), told).value;
+      if (result === null) {
+        invalid = true;
+        continue;
+      }
+      value = result;
+    } else if (field.kind === "list") {
+      value = String(text).split(/\n/).map(line => line.trim()).filter(Boolean);
+    } else if (field.kind === "secret") {
+      if (text) values[field.key] = text;
+      continue;
+    } else value = String(text).trim();
+    if (JSON.stringify(value) !== JSON.stringify(told.values[field.key])) values[field.key] = value;
+  }
+  // Disabling the server also turns off the registration endpoint. It is
+  // hidden when disabled, so leaving the saved switch on would block the save.
+  if (values.oauthServer === false && told.values.oauthDynamic === true) values.oauthDynamic = false;
+  return { values, invalid, dirty: invalid || Object.keys(values).length > 0 };
 }
 
-/** A project's sign-in settings, one page at a time. Saving starts the
-    project's sign-in service again with them, so it asks first. */
-/** Settings that decide where people's sign-in links and codes are sent.
- *  The server takes them from workspace owners only. */
-const OWNERS_ONLY = new Set([
-  "mail",
-  "mailHost",
-  "mailPort",
-  "mailUser",
-  "mailPassword",
-  "mailFrom",
-  "mailName",
-  "siteUrl",
-  "redirectUrls",
-]);
+function ProviderEditor({ provider, label, name, told, save, locked, close }: {
+  provider: string; label: string; name: string; told: Told; save: Save; locked: boolean; close: () => void;
+}) {
+  const id = useId();
+  const original = told.values.providers[provider];
+  const [draft, setDraft] = useState({ enabled: original.enabled, clientId: original.clientId, secret: "" });
+  const { enabled, clientId, secret } = draft;
+  const dirty = original.enabled !== enabled || clientId.trim() !== original.clientId || Boolean(secret);
+  const invalid = enabled && (!clientId.trim() || !(original.hasSecret || secret));
+  return <>
+    <div className="auth-sheet-form">
+      <div className="auth-check-row">
+        <label htmlFor={id}>Enable sign in with {label}</label>
+        <Toggle id={id} checked={enabled} disabled={locked} onChange={enabled => setDraft({ ...draft, enabled })} />
+      </div>
+      <label htmlFor={id + "client"}>Client ID</label>
+      <Input id={id + "client"} disabled={locked} autoComplete="off" value={clientId}
+        aria-invalid={enabled && !clientId.trim()} onChange={e => setDraft({ ...draft, clientId: e.target.value })} />
+      <label htmlFor={id + "secret"}>Client Secret</label>
+      <Input id={id + "secret"} type="password" autoComplete="new-password" disabled={locked}
+        aria-invalid={enabled && !original.hasSecret && !secret}
+        placeholder={original.hasSecret ? "Saved. Enter a new value to replace it." : ""}
+        value={secret} onChange={e => setDraft({ ...draft, secret: e.target.value })} />
+      {invalid && <p className="auth-error">Enter a client ID and client secret to enable this provider.</p>}
+      <label>Callback URL</label>
+      <div className="auth-copy"><code>{told.callback}</code><CopyButton value={told.callback} what="callback URL" /></div>
+      <p className="auth-help">Add this callback URL to your {label} application’s list of authorized redirect addresses.</p>
+      {!enabled && !clientId.trim() && original.hasSecret && <p className="auth-error">Saving with an empty client ID removes the stored secret.</p>}
+    </div>
+    <Actions name={name} dirty={dirty} invalid={invalid} locked={locked} cancel={close}
+      discard={() => setDraft({ enabled: original.enabled, clientId: original.clientId, secret: "" })}
+      save={async () => {
+        await save({ providers: { [provider]: { enabled, clientId: clientId.trim(), ...(secret ? {secret} : {}) } } });
+        close();
+      }} />
+  </>;
+}
+
+type EditorProps = {
+  name: string; told: Told; locked: boolean; owner: boolean; form: Form;
+  save: Save; set: (key: string, value: string | boolean) => void; reset: (group: Group) => void;
+  current: PageId; base: string; ready: boolean; projectRef: string; canChange: boolean; saving: boolean;
+};
+
+function AuthEditor({ name, told, locked, owner, form, save, set, reset, current, base, ready,
+  projectRef, canChange, saving }: EditorProps) {
+  const [provider, setProvider] = useState<string | null>(null);
+  const [third, setThird] = useState(false);
+  const [emailView, setEmailView] = useState("Templates");
+  const [hooks, setHooks] = useState<Record<string, HookDraft>>(() =>
+    Object.fromEntries(Object.entries(told.values.hooks).map(([key, saved]) => [key, hookDraft(saved)])));
+  const providers = [...told.providers].sort((a, b) => a[1].localeCompare(b[1]));
+  const options: [string, string][] = [["email", "Email"], ["wallet", "Web3 Wallet"], ...providers];
+  const providerName = options.find(([key]) => key === provider)?.[1] || "";
+  const group = GROUPS.signin.find(one => one.id === provider);
+  function closeProvider() {
+    if (group) reset(group);
+    setProvider(null);
+  }
+
+  function card(group: Group, inSheet = false) {
+    const { id, title, fields } = group;
+    const { values, dirty, invalid } = changes(group, form, told);
+    const needsOwner = id === "mail" && !owner;
+    const plain = inSheet || ["passkeys", "oauth-server", "limits", "mail"].includes(id);
+    const controls = <>
+      <div className="auth-fields divide-y">
+        {id === "connections" && <div className="auth-input-row">
+          <div><strong>Allocation strategy</strong><p>This server uses an absolute connection limit.</p></div>
+          <span className="auth-fixed-value">Absolute</span>
+        </div>}
+        {fields.filter(field => live(group, field, form)).map(field => (
+          <Row key={field.key} field={field} form={form} set={set} told={told}
+            locked={locked || needsOwner || (field.key === "mailGapSeconds" && id === "limits" && !told.values.mail)}
+            blocked={field.key === "confirmEmail" && !told.values.mail ?
+              <>Set up a mail server under <Link href={base + "emails"} className="underline">Emails</Link> first.</> : undefined} />
+        ))}
+        {values.oauthDynamic === false && values.oauthServer === false &&
+          <p className="auth-readonly" role="status">Turning off OAuth Server also turns off dynamic registration.</p>}
+        {id === "totp" && <div className="auth-check-row">
+          <div><strong>Phone (SMS)</strong><p>Phone verification requires an SMS provider configured on the authentication server.</p></div>
+          <span className="auth-fixed-value">Managed on server</span>
+        </div>}
+        {id === "captcha" && <div className="auth-check-row">
+          <div><strong>Prevent use of leaked passwords</strong><p>Reject new passwords found in known data breaches.</p></div>
+          <div className="auth-inline">
+            <Status enabled={told.values.leakedPasswords === true} />
+            <Button type="button" size="sm" variant="outline" onClick={() => setProvider("email")}>Configure in email provider</Button>
+          </div>
+        </div>}
+      </div>
+      {needsOwner ? <p className="auth-readonly">Only owners can change the mail server.</p> :
+        <Actions name={name} locked={locked} invalid={invalid} dirty={dirty} discard={() => reset(group)}
+          cancel={inSheet ? closeProvider : ["passkeys", "oauth-server"].includes(id) ? () => reset(group) : undefined}
+          save={async () => { await save(values); if (inSheet) setProvider(null); }} />}
+    </>;
+    if (inSheet) return <div className="auth-sheet-options">{controls}</div>;
+    if (plain) return <section key={id} className="auth-card" id={id} aria-label={title}>{controls}</section>;
+    return <Section key={id} id={id} title={title} flush>{controls}</Section>;
+  }
+
+  function providerRow([key, label]: [string, string]) {
+    const Icon = LOGOS[key] || KeyIcon;
+    const enabled = key === "email" ? told.values.emailSignIn === true :
+      key === "wallet" ? Boolean(told.values.web3Ethereum || told.values.web3Solana) :
+      told.values.providers[key].enabled;
+    return <button type="button" className="auth-provider" key={key} onClick={() => setProvider(key)}
+      aria-haspopup="dialog">
+      <Icon aria-hidden /><span>{label}</span><Status enabled={enabled} /><CaretRightIcon aria-hidden />
+    </button>;
+  }
+
+  let body: ReactNode;
+  if (current === "signin") {
+    body = <>
+      <Tabs items={["Velte Auth", "Third-Party Auth"]} active={third ? "Third-Party Auth" : "Velte Auth"}
+        select={value => setThird(value === "Third-Party Auth")} />
+      {third ? <>
+        <div className="auth-banner"><InfoIcon aria-hidden /><div><strong>External identity providers</strong>
+          <p>Connect OAuth accounts to Velte below. Direct acceptance of a third party’s JWT requires a separate trust integration, which this server does not provide.</p>
+        </div></div>
+        <Section id="third-party" title="Third-Party Auth" about="Configure external OAuth sign-in with your project’s callback URL." flush>
+          {providers.map(providerRow)}
+        </Section>
+      </> : <>
+        {card(GROUPS.signin[0])}
+        <Section id="providers" title="Auth Providers" about="Manage how users sign in to your application." flush>
+          {options.map(providerRow)}
+        </Section>
+      </>}
+    </>;
+  } else if (current === "emails") {
+    body = <>
+      <Tabs items={["Templates", "SMTP Settings"]} active={emailView} select={setEmailView} />
+      <div hidden={emailView !== "Templates"}>
+        <Templates name={name} config={told} owner={owner} locked={locked || saving} save={save}
+          smtp={() => setEmailView("SMTP Settings")} />
+      </div>
+      {emailView === "SMTP Settings" && card(GROUPS.emails[0])}
+    </>;
+  } else if (current === "hooks") {
+    const changes: Values = {};
+    for (const [key, draft] of Object.entries(hooks)) {
+      const change = hookChange(told.values.hooks[key], draft);
+      if (change) changes[key] = change;
+    }
+    body = <Hooks order={told.hooks} saved={told.values.hooks} drafts={hooks}
+      setDrafts={setHooks} locked={locked || !owner}
+      actions={owner ? <Actions name={name} dirty={Object.keys(changes).length > 0} locked={locked}
+        discard={() => setHooks(Object.fromEntries(Object.entries(told.values.hooks).map(([key, stored]) => [key, hookDraft(stored)])))}
+        save={async () => { await save({ hooks: changes }); }} /> :
+        <p className="auth-readonly">Only owners can change auth hooks.</p>} />;
+  } else {
+    body = <>
+      {GROUPS[current].map(one => card(one))}
+      {current === "oauth" && told.values.oauthServer === true &&
+        <OAuthEndpoints oauth={told.oauth} on consent={told.values.siteUrl.replace(/\/+$/, "") + String(told.values.oauthConsentPath)} />}
+      {current === "audit" && <AuditTrail projectRef={projectRef} ready={ready} allowed={canChange}
+        writing={told.values.auditLogs === true} />}
+    </>;
+  }
+  return <div className="auth-form">
+    {!canChange || !ready ? <p className="auth-readonly">{!canChange ? "You have read-only access to this project." : "Start the project to change these settings."}</p> : null}
+    {body}
+    <Dialog open={provider !== null} onOpenChange={open => { if (!open && !saving) closeProvider(); }}>
+      {provider && <DialogContent className="auth-sheet" showCloseButton={!saving}>
+        <DialogHeader><DialogTitle>{providerName}</DialogTitle>
+          <DialogDescription>Configure {providerName} sign-in for {name}.</DialogDescription></DialogHeader>
+        {group ? card(group, true) : <ProviderEditor key={provider} provider={provider} label={providerName}
+          name={name} told={told} locked={locked} save={save} close={closeProvider} />}
+      </DialogContent>}
+    </Dialog>
+  </div>;
+}
+
+function Status({ enabled }: { enabled: boolean }) {
+  return <span className="auth-status" data-enabled={enabled}>{enabled ? "Enabled" : "Disabled"}</span>;
+}
 
 export function AuthSettings({
   projectRef,
@@ -1086,40 +767,37 @@ export function AuthSettings({
   const current: PageId = authPage(page).id;
   const [told, setTold] = useState<Told | null>(null);
   const [form, setForm] = useState<Form>({});
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const [hooks, setHooks] = useState<Record<string, HookDraft>>({});
+  const [hookRevision, setHookRevision] = useState(0);
   const [missing, setMissing] = useState<"restart" | "failed" | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState<{ page: PageId; message: string } | null>(null);
   const address = "projects/" + projectRef + "/authentication";
 
-  // A save only owns the fields on its page. Preserve edits on other tabs,
-  // including a pending Site URL while the redirect list is being edited.
-  function take(next: Told, scope?: PageId | "redirects") {
-    setTold(next);
-    const values = formOf(next);
-    if (scope) {
-      setForm((previous) => {
+  // Refresh unchanged fields while keeping drafts in other sections intact.
+  async function save(values: Values) {
+    if (!told || saving) throw new Error("Busy");
+    setSaving(true);
+    try {
+      const next = await api<Told>(address, { post: { values }, wait: 90000 });
+      const before = formOf(told);
+      const after = formOf(next);
+      setForm(previous => {
         const merged = { ...previous };
-        for (const { field, page } of FIELDS) {
-          if (page === scope) merged[field.key] = values[field.key];
+        for (const key of Object.keys(after)) {
+          if (key in values || previous[key] === before[key]) merged[key] = after[key];
         }
-        if (scope === "urls") merged.siteUrl = values.siteUrl;
+        for (const group of Object.values(GROUPS).flat()) {
+          if (group.when && values[group.when] === false) {
+            for (const field of group.fields) merged[field.key] = after[field.key];
+          }
+        }
         return merged;
       });
-    } else setForm(values);
-    if (!scope || scope === "signin") setDrafts(draftsOf(next));
-    if (!scope || scope === "hooks") {
-      setHooks(
-        Object.fromEntries(
-          Object.entries(next.values.hooks).map(([key, saved]) => [
-            key,
-            hookDraft(saved),
-          ]),
-        ),
-      );
+      setTold(next);
+      if (values.hooks) setHookRevision(n => n + 1);
+      notify("Authentication settings saved");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -1128,7 +806,8 @@ export function AuthSettings({
     api<Told>(address)
       .then((next) => {
         if (!active) return;
-        take(next);
+        setTold(next);
+        setForm(formOf(next));
         setMissing(null);
       })
       .catch((caught) => {
@@ -1138,58 +817,6 @@ export function AuthSettings({
       active = false;
     };
   }, [address, ready, attempt]);
-
-  const { wanted, invalid } = useMemo(() => {
-    const wanted: Record<string, unknown> = {};
-    let invalid = false;
-    if (!told) return { wanted, invalid };
-    for (const { field, group, page } of FIELDS) {
-      if (page !== current || !live(group, field, form)) continue;
-      const text = form[field.key];
-      let value: Kept;
-      if (field.kind === "toggle") value = text === true;
-      else if (field.kind === "number") {
-        const number = numberOf(field, String(text), told).value;
-        if (number === null) {
-          invalid = true;
-          continue;
-        }
-        value = number;
-      } else if (field.kind === "list")
-        value = String(text)
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean);
-      else if (field.kind === "secret") {
-        if (text) wanted[field.key] = text;
-        continue;
-      } else value = String(text).trim();
-      if (JSON.stringify(value) !== JSON.stringify(told.values[field.key]))
-        wanted[field.key] = value;
-    }
-    const providers: Record<string, unknown> = {};
-    for (const [key, draft] of Object.entries(drafts)) {
-      const saved = told.values.providers[key];
-      if (
-        draft.enabled !== saved.enabled ||
-        draft.clientId.trim() !== saved.clientId ||
-        draft.secret
-      )
-        providers[key] = {
-          enabled: draft.enabled,
-          clientId: draft.clientId.trim(),
-          ...(draft.secret ? { secret: draft.secret } : {}),
-        };
-    }
-    if (current === "signin" && Object.keys(providers).length) wanted.providers = providers;
-    const calls: Record<string, unknown> = {};
-    for (const [key, draft] of Object.entries(hooks)) {
-      const change = hookChange(told.values.hooks[key], draft);
-      if (change) calls[key] = change;
-    }
-    if (current === "hooks" && Object.keys(calls).length) wanted.hooks = calls;
-    return { wanted, invalid };
-  }, [told, form, drafts, hooks, current]);
 
   // On a narrow screen the pages are one row that scrolls sideways: keep the
   // current one in sight.
@@ -1322,182 +949,25 @@ export function AuthSettings({
         canChange={canChange && owner}
         ready={ready}
         saving={saving}
-        commit={async (values) => {
-          setSaving(true);
-          try {
-            const next = await api<Told>(address, { post: { values }, wait: 90000 });
-            take(next, "siteUrl" in values ? "urls" : "redirects");
-            notify("Authentication URLs saved");
-          } finally {
-            setSaving(false);
-          }
-        }}
+        commit={save}
       />
     );
-  else {
-    const locked = !canChange || !ready || saving;
-    const count = Object.keys(wanted).length;
-    const dirty = invalid || count > 0;
-    const set = (key: string, value: string | boolean) =>
-      setForm((before) => ({ ...before, [key]: value }));
-    body = (
-      <form
-        className="auth-form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (count && !invalid && !locked) setAsking(true);
-        }}
-      >
-        {GROUPS[current].map((group) => (
-          <Section
-            key={group.id}
-            id={group.id}
-            title={group.title}
-            about={group.about}
-            flush
-          >
-            <div className="auth-fields divide-y">
-              {group.fields
-                .filter((field) => live(group, field, form))
-                .map((field) => (
-                  <Row
-                    key={field.key}
-                    field={field}
-                    form={form}
-                    set={set}
-                    told={told}
-                    locked={locked || (!owner && OWNERS_ONLY.has(field.key))}
-                    blocked={
-                      field.key === "confirmEmail" && told.values.mail !== true ? (
-                        <>
-                          Needs a mail server.{" "}
-                          <Link
-                            href={base + "emails"}
-                            className="underline underline-offset-4"
-                          >
-                            Set one under Emails
-                          </Link>
-                          .
-                        </>
-                      ) : undefined
-                    }
-                  />
-                ))}
-            </div>
-          </Section>
-        ))}
-        {current === "signin" && (
-          <Providers
-            told={told}
-            drafts={drafts}
-            setDrafts={setDrafts}
-            locked={locked}
-          />
-        )}
-        {current === "hooks" && (
-          <Hooks
-            order={told.hooks}
-            saved={told.values.hooks}
-            drafts={hooks}
-            setDrafts={setHooks}
-            locked={locked || !owner}
-          />
-        )}
-        {current === "oauth" && (
-          <OAuthEndpoints
-            oauth={told.oauth}
-            on={told.values.oauthServer === true}
-            consent={
-              String(told.values.siteUrl).replace(/\/+$/, "") +
-              String(told.values.oauthConsentPath)
-            }
-          />
-        )}
-        {current === "audit" && (
-          <AuditTrail
-            projectRef={projectRef}
-            ready={ready}
-            allowed={canChange}
-            writing={told.values.auditLogs === true}
-          />
-        )}
-        {canChange &&
-          !owner &&
-          (current === "emails" || current === "hooks") && (
-            <p className="text-[0.8125rem] text-muted-foreground">
-              {current === "emails"
-                ? "The mail server"
-                : "Auth hooks"}{" "}
-              decide where people&apos;s sign-in links and codes are sent, so
-              only workspace owners change them.
-            </p>
-          )}
-        {problem?.page === current && (
-          <p role="alert" className="text-sm text-destructive">
-            {problem.message}
-          </p>
-        )}
-        {!canChange ? (
-          <p className="text-[0.8125rem] text-muted-foreground">
-            Viewers can see these settings. Owners and developers change them.
-          </p>
-        ) : !ready ? (
-          <p className="text-[0.8125rem] text-muted-foreground">
-            These are the saved settings. They can be changed while the project
-            is running.
-          </p>
-        ) : (
-          <div className={"auth-actions" + (dirty || saving ? " has-edits" : "")}>
-            <span aria-live="polite" className="mr-auto text-xs text-muted-foreground">
-              {invalid ? "Check the highlighted fields." : count ? "Unsaved changes" : ""}
-            </span>
-            {dirty && !saving && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  take(told, current);
-                  setProblem(null);
-                }}
-              >
-                Discard
-              </Button>
-            )}
-            <ActionButton
-              type="submit"
-              size="sm"
-              busy={saving}
-              busyLabel="Saving…"
-              icon={<FloppyDiskIcon aria-hidden />}
-              disabled={!count || invalid}
-            >
-              Save changes
-            </ActionButton>
-          </div>
-        )}
-      </form>
-    );
-  }
-
-  async function save() {
-    setAsking(false);
-    setProblem(null);
-    setSaving(true);
-    try {
-      take(await api<Told>(address, { post: { values: wanted }, wait: 90000 }), current);
-      notify("Authentication settings saved");
-    } catch (caught) {
-      setProblem({
-        page: current,
-        message: caught instanceof ApiError && !needsRestart(caught)
-          ? caught.message
-          : "The settings were not saved. Check that Velte is running, then try again.",
-      });
-    } finally {
-      setSaving(false);
-    }
-  }
+  else body = (
+    <AuthEditor key={current === "hooks" ? current + hookRevision : current} name={name}
+      current={current} base={base} projectRef={projectRef} told={told} form={form}
+      save={save} owner={owner} canChange={canChange} ready={ready} saving={saving}
+      locked={!canChange || !ready || saving}
+      set={(key, value) => setForm(before => ({ ...before, [key]: value }))}
+      reset={group => {
+        const original = formOf(told);
+        setForm(previous => {
+          const copy = { ...previous };
+          for (const {key} of group.fields) copy[key] = original[key];
+          return copy;
+        });
+      }}
+    />
+  );
 
   const shown = authPage(current);
   return (
@@ -1507,33 +977,17 @@ export function AuthSettings({
         {nav}
       </aside>
       <div className="auth-body">
-        <div className="auth-content">
+        <div className="auth-content" data-page={current}>
           <header className="auth-page-title">
-            <h1>{shown.title}</h1>
-            <p>{shown.about}</p>
+            <div>
+              <h1>{current === "sessions" ? "User Sessions" : current === "mfa" ? "Multi-Factor Authentication (MFA)" : shown.title}</h1>
+              {shown.about && <p>{shown.about}</p>}
+            </div>
+            <Docs topic={current} />
           </header>
           {body}
         </div>
       </div>
-      <Dialog open={asking} onOpenChange={setAsking}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Save and restart sign-in for {name}?</DialogTitle>
-            <DialogDescription>
-              The project&apos;s sign-in service starts again with the new
-              settings, which takes about ten seconds. People who are signed in
-              stay signed in. A sign-in or a session renewal in those seconds
-              fails once and works on the next try.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <DialogClose render={<Button variant="outline" />}>
-              Keep the current settings
-            </DialogClose>
-            <Button onClick={() => void save()}>Save and restart</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
