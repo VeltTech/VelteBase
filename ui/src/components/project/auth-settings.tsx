@@ -14,7 +14,9 @@ import {
   CaretDownIcon,
   FloppyDiskIcon,
 } from "@phosphor-icons/react";
-import { ActionButton, CopyButton, Notice, Section } from "@/components/bits";
+import { ActionButton, CopyButton, Notice } from "@/components/bits";
+import { AuthSection as Section } from "@/components/project/auth-section";
+import { UrlConfiguration } from "@/components/project/auth-urls";
 import {
   AuditTrail,
   Hooks,
@@ -47,6 +49,8 @@ type Told = {
   values: Record<string, Kept> & {
     providers: Record<string, Provider>;
     hooks: Record<string, HookSaved>;
+    siteUrl: string;
+    redirectUrls: string[];
     hasMailPassword: boolean;
     hasCaptchaSecret: boolean;
   };
@@ -86,52 +90,52 @@ export const AUTH_PAGES = [
   [
     "apps",
     "OAuth Apps",
-    "Applications that sign people in with their account in this project.",
+    "Manage applications that use this project for OAuth sign-in.",
   ],
   [
     "emails",
     "Emails",
-    "The mail server this project sends through, and what its emails say.",
+    "Configure your SMTP server and authentication email subjects.",
   ],
   [
     "signin",
     "Sign In / Providers",
-    "Who may sign up, what a password must be, and which other services people can sign in with.",
+    "Manage account creation, password requirements and sign-in providers.",
   ],
   [
     "passkeys",
     "Passkeys",
-    "Sign-in with a fingerprint, a face or a device PIN in place of a password.",
+    "Configure passwordless sign-in with a fingerprint, face or device PIN.",
   ],
   [
     "oauth",
     "OAuth Server",
-    "Let other applications sign people in through this project.",
+    "Configure your project as an OAuth identity provider.",
   ],
-  ["sessions", "Sessions", "How long people stay signed in."],
+  ["sessions", "Sessions", "Manage session duration, refresh tokens and access token expiry."],
   [
     "limits",
     "Rate Limits",
-    "How much one address, and the project as a whole, may ask of sign-in.",
+    "Control how often users and applications can make authentication requests.",
   ],
-  ["mfa", "Multi-Factor", "A second step after the password."],
+  ["mfa", "Multi-Factor", "Manage additional verification methods for sign-in."],
   [
     "urls",
     "URL Configuration",
-    "Where people are sent after they sign in or open an emailed link.",
+    "Configure site URL and redirect URLs for authentication",
   ],
   [
     "protection",
     "Attack Protection",
-    "Keep automated sign-ups and leaked passwords out.",
+    "Protect sign-in and registration from bots and compromised passwords.",
   ],
-  ["hooks", "Auth Hooks", "Run your own code at moments of sign-in."],
+  ["hooks", "Auth Hooks", "Customize authentication with database functions or webhooks."],
   [
     "audit",
     "Audit Logs",
-    "A record of who signed in, who signed up and what was changed.",
+    "Review sign-ins, registrations and changes to user accounts.",
   ],
-  ["performance", "Performance", "Limits on the sign-in service itself."],
+  ["performance", "Performance", "Manage authentication request timeouts and database connections."],
 ] as const;
 
 type PageId = (typeof AUTH_PAGES)[number][0];
@@ -478,35 +482,13 @@ const GROUPS: Record<PageId, Group[]> = {
       ],
     },
   ],
-  urls: [
-    {
-      id: "urls",
-      title: "URL configuration",
-      fields: [
-        {
-          kind: "text",
-          key: "siteUrl",
-          label: "Site URL",
-          help: "Where people are sent after they follow a link in an email, unless your application names another allowed address.",
-          placeholder: "http://localhost:3000",
-          mono: true,
-        },
-        {
-          kind: "list",
-          key: "redirectUrls",
-          label: "Redirect URLs",
-          help: "Addresses your application may ask to send people to after they sign in, one on each line. ** stands for any path, as in https://app.example.com/**.",
-          placeholder: "http://localhost:3000/**",
-        },
-      ],
-    },
-  ],
+  urls: [], // The site and the redirect list are saved independently.
   passkeys: [
     {
       id: "passkeys",
       title: "Passkeys",
       about:
-        "People sign in with a fingerprint, a face or their device's PIN in place of a password.",
+        "Set the relying party name, domain and permitted origins for passkeys.",
       when: "passkeys",
       fields: [
         { kind: "toggle", key: "passkeys", label: "Allow passkeys" },
@@ -542,7 +524,7 @@ const GROUPS: Record<PageId, Group[]> = {
       id: "oauth-server",
       title: "OAuth server",
       about:
-        "Lets other applications sign people in with their account in this project, the way “Sign in with Google” works. Each application is registered under OAuth Apps.",
+        "Register clients under OAuth Apps and choose a consent page for authorization requests.",
       when: "oauthServer",
       fields: [
         {
@@ -658,8 +640,8 @@ const GROUPS: Record<PageId, Group[]> = {
   ],
 };
 
-const FIELDS = Object.values(GROUPS).flatMap((groups) =>
-  groups.flatMap((group) => group.fields.map((field) => ({ field, group }))),
+const FIELDS = Object.entries(GROUPS).flatMap(([page, groups]) =>
+  groups.flatMap((group) => group.fields.map((field) => ({ field, group, page }))),
 );
 
 type Form = Record<string, string | boolean>;
@@ -668,7 +650,7 @@ type Draft = { enabled: boolean; clientId: string; secret: string };
 const trimmed = (n: number) => String(Number(n.toFixed(4)));
 
 function formOf(told: Told): Form {
-  const form: Form = {};
+  const form: Form = { siteUrl: told.values.siteUrl };
   for (const { field } of FIELDS) {
     const value = told.values[field.key];
     if (field.kind === "toggle") form[field.key] = value === true;
@@ -881,9 +863,11 @@ function Row({
     );
   }
   return (
-    <div className="py-4">
-      {label}
-      {help}
+    <div className="auth-input-row">
+      <div className="min-w-0">
+        {label}
+        {help}
+      </div>
       {field.kind === "list" ? (
         <textarea
           id={id}
@@ -897,7 +881,7 @@ function Row({
           onChange={(event) => set(field.key, event.target.value)}
           className={
             CONTROL +
-            " mt-2.5 block h-auto w-full max-w-xl resize-y py-2 font-mono text-[0.8125rem] leading-6"
+            " block h-auto w-full resize-y py-2 font-mono text-[0.8125rem] leading-6"
           }
         />
       ) : (
@@ -918,7 +902,7 @@ function Row({
           aria-describedby={help ? id + "-help" : undefined}
           onChange={(event) => set(field.key, event.target.value)}
           className={
-            "mt-2.5 max-w-xl " +
+            "w-full " +
             (field.kind === "text" && field.mono
               ? "font-mono text-[0.8125rem]"
               : "")
@@ -945,8 +929,8 @@ function Providers({
   return (
     <Section
       id="providers"
-      title="Sign in through another service"
-      about="Register your application with the service to get a client ID and a client secret, and give the service this callback address."
+      title="Auth providers"
+      about="Configure your provider with this callback URL, then enter its client ID and secret below."
     >
       <div className="flex max-w-xl items-center gap-1 rounded-md border bg-muted/40 py-1 pl-3 pr-1">
         <span
@@ -1108,21 +1092,35 @@ export function AuthSettings({
   const [attempt, setAttempt] = useState(0);
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState<{ page: PageId; message: string } | null>(null);
   const address = "projects/" + projectRef + "/authentication";
 
-  function take(next: Told) {
+  // A save only owns the fields on its page. Preserve edits on other tabs,
+  // including a pending Site URL while the redirect list is being edited.
+  function take(next: Told, scope?: PageId | "redirects") {
     setTold(next);
-    setForm(formOf(next));
-    setDrafts(draftsOf(next));
-    setHooks(
-      Object.fromEntries(
-        Object.entries(next.values.hooks).map(([key, saved]) => [
-          key,
-          hookDraft(saved),
-        ]),
-      ),
-    );
+    const values = formOf(next);
+    if (scope) {
+      setForm((previous) => {
+        const merged = { ...previous };
+        for (const { field, page } of FIELDS) {
+          if (page === scope) merged[field.key] = values[field.key];
+        }
+        if (scope === "urls") merged.siteUrl = values.siteUrl;
+        return merged;
+      });
+    } else setForm(values);
+    if (!scope || scope === "signin") setDrafts(draftsOf(next));
+    if (!scope || scope === "hooks") {
+      setHooks(
+        Object.fromEntries(
+          Object.entries(next.values.hooks).map(([key, saved]) => [
+            key,
+            hookDraft(saved),
+          ]),
+        ),
+      );
+    }
   }
 
   useEffect(() => {
@@ -1145,8 +1143,8 @@ export function AuthSettings({
     const wanted: Record<string, unknown> = {};
     let invalid = false;
     if (!told) return { wanted, invalid };
-    for (const { field, group } of FIELDS) {
-      if (!live(group, field, form)) continue;
+    for (const { field, group, page } of FIELDS) {
+      if (page !== current || !live(group, field, form)) continue;
       const text = form[field.key];
       let value: Kept;
       if (field.kind === "toggle") value = text === true;
@@ -1183,15 +1181,15 @@ export function AuthSettings({
           ...(draft.secret ? { secret: draft.secret } : {}),
         };
     }
-    if (Object.keys(providers).length) wanted.providers = providers;
+    if (current === "signin" && Object.keys(providers).length) wanted.providers = providers;
     const calls: Record<string, unknown> = {};
     for (const [key, draft] of Object.entries(hooks)) {
       const change = hookChange(told.values.hooks[key], draft);
       if (change) calls[key] = change;
     }
-    if (Object.keys(calls).length) wanted.hooks = calls;
+    if (current === "hooks" && Object.keys(calls).length) wanted.hooks = calls;
     return { wanted, invalid };
-  }, [told, form, drafts, hooks]);
+  }, [told, form, drafts, hooks, current]);
 
   // On a narrow screen the pages are one row that scrolls sideways: keep the
   // current one in sight.
@@ -1207,30 +1205,16 @@ export function AuthSettings({
   }, [current]);
 
   const base = projectPath(projectRef) + "&view=auth&page=";
-  const item =
-    "flex shrink-0 items-center justify-between gap-2 rounded-md px-3 py-1.5 text-left text-sm text-muted-foreground outline-none transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-muted aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-disabled:cursor-not-allowed aria-disabled:opacity-50 lg:mx-3 lg:py-[3px] lg:text-[0.8125rem] lg:leading-[1.43] lg:text-foreground/80 lg:aria-[current=page]:font-semibold";
+  const item = "auth-nav-item";
   const nav = (
     <nav
       ref={row}
       aria-label="Authentication"
-      className="flex gap-1 overflow-x-auto pb-3 lg:flex-col lg:gap-0 lg:overflow-visible lg:pb-0"
+      className="auth-nav"
     >
-      {AUTH_MENU.map(([heading, items], n) => (
-        <div
-          key={heading}
-          role="group"
-          aria-label={heading}
-          className={
-            "flex shrink-0 gap-1 lg:flex-col lg:gap-px lg:py-4 " +
-            (n ? "lg:border-t" : "")
-          }
-        >
-          <p
-            aria-hidden
-            className="hidden px-6 pb-[7px] font-mono text-[0.8125rem] leading-[1.43] text-muted-foreground uppercase lg:block"
-          >
-            {heading}
-          </p>
+      {AUTH_MENU.map(([heading, items]) => (
+        <div key={heading} role="group" aria-label={heading}>
+          <p aria-hidden>{heading}</p>
           {items.map((id) => {
             if (id === "users" || id === "policies") {
               const [label, path] = TOOLS[id];
@@ -1261,6 +1245,9 @@ export function AuthSettings({
                 className={item}
               >
                 {authPage(id).title}
+                {["passkeys", "oauth", "hooks"].includes(id) && (
+                  <span aria-hidden className="auth-beta">Beta</span>
+                )}
               </Link>
             );
           })}
@@ -1324,14 +1311,38 @@ export function AuthSettings({
         ))}
       </div>
     );
+  else if (current === "urls")
+    body = (
+      <UrlConfiguration
+        name={name}
+        site={String(form.siteUrl ?? "")}
+        saved={told.values.siteUrl}
+        urls={told.values.redirectUrls}
+        onSiteChange={(value) => setForm((before) => ({ ...before, siteUrl: value }))}
+        canChange={canChange && owner}
+        ready={ready}
+        saving={saving}
+        commit={async (values) => {
+          setSaving(true);
+          try {
+            const next = await api<Told>(address, { post: { values }, wait: 90000 });
+            take(next, "siteUrl" in values ? "urls" : "redirects");
+            notify("Authentication URLs saved");
+          } finally {
+            setSaving(false);
+          }
+        }}
+      />
+    );
   else {
     const locked = !canChange || !ready || saving;
     const count = Object.keys(wanted).length;
+    const dirty = invalid || count > 0;
     const set = (key: string, value: string | boolean) =>
       setForm((before) => ({ ...before, [key]: value }));
     body = (
       <form
-        className="space-y-6"
+        className="auth-form"
         onSubmit={(event) => {
           event.preventDefault();
           if (count && !invalid && !locked) setAsking(true);
@@ -1343,8 +1354,9 @@ export function AuthSettings({
             id={group.id}
             title={group.title}
             about={group.about}
+            flush
           >
-            <div className="-my-4 divide-y">
+            <div className="auth-fields divide-y">
               {group.fields
                 .filter((field) => live(group, field, form))
                 .map((field) => (
@@ -1356,7 +1368,7 @@ export function AuthSettings({
                     told={told}
                     locked={locked || (!owner && OWNERS_ONLY.has(field.key))}
                     blocked={
-                      field.key === "confirmEmail" && form.mail !== true ? (
+                      field.key === "confirmEmail" && told.values.mail !== true ? (
                         <>
                           Needs a mail server.{" "}
                           <Link
@@ -1411,22 +1423,18 @@ export function AuthSettings({
         )}
         {canChange &&
           !owner &&
-          (current === "emails" ||
-            current === "urls" ||
-            current === "hooks") && (
+          (current === "emails" || current === "hooks") && (
             <p className="text-[0.8125rem] text-muted-foreground">
               {current === "emails"
                 ? "The mail server"
-                : current === "urls"
-                  ? "The site URL and redirect URLs"
-                  : "Auth hooks"}{" "}
+                : "Auth hooks"}{" "}
               decide where people&apos;s sign-in links and codes are sent, so
               only workspace owners change them.
             </p>
           )}
-        {problem && (
+        {problem?.page === current && (
           <p role="alert" className="text-sm text-destructive">
-            {problem}
+            {problem.message}
           </p>
         )}
         {!canChange ? (
@@ -1439,16 +1447,26 @@ export function AuthSettings({
             is running.
           </p>
         ) : (
-          <div
-            className={
-              "flex flex-wrap items-center gap-x-4 gap-y-2 " +
-              (count || saving
-                ? "save-bar sticky bottom-4 z-10 rounded-lg border bg-background/85 px-4 py-3 shadow-md backdrop-blur-md"
-                : "")
-            }
-          >
+          <div className={"auth-actions" + (dirty || saving ? " has-edits" : "")}>
+            <span aria-live="polite" className="mr-auto text-xs text-muted-foreground">
+              {invalid ? "Check the highlighted fields." : count ? "Unsaved changes" : ""}
+            </span>
+            {dirty && !saving && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  take(told, current);
+                  setProblem(null);
+                }}
+              >
+                Discard
+              </Button>
+            )}
             <ActionButton
               type="submit"
+              size="sm"
               busy={saving}
               busyLabel="Saving…"
               icon={<FloppyDiskIcon aria-hidden />}
@@ -1456,28 +1474,6 @@ export function AuthSettings({
             >
               Save changes
             </ActionButton>
-            {count > 0 && !saving && (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  take(told);
-                  setProblem("");
-                }}
-              >
-                Undo changes
-              </Button>
-            )}
-            <p
-              aria-live="polite"
-              className="text-[0.8125rem] text-muted-foreground"
-            >
-              {invalid
-                ? "A number is outside its range."
-                : count
-                  ? "Changes on these pages are not saved yet."
-                  : "Everything shown is saved."}
-            </p>
           </div>
         )}
       </form>
@@ -1486,17 +1482,18 @@ export function AuthSettings({
 
   async function save() {
     setAsking(false);
-    setProblem("");
+    setProblem(null);
     setSaving(true);
     try {
-      take(await api<Told>(address, { post: { values: wanted } }));
+      take(await api<Told>(address, { post: { values: wanted }, wait: 90000 }), current);
       notify("Authentication settings saved");
     } catch (caught) {
-      setProblem(
-        caught instanceof ApiError && !needsRestart(caught)
+      setProblem({
+        page: current,
+        message: caught instanceof ApiError && !needsRestart(caught)
           ? caught.message
           : "The settings were not saved. Check that Velte is running, then try again.",
-      );
+      });
     } finally {
       setSaving(false);
     }
@@ -1504,26 +1501,18 @@ export function AuthSettings({
 
   const shown = authPage(current);
   return (
-    <div className="flex flex-col lg:flex-row">
-      {/* On a wide screen the menu is a column against the sidebar, where
-          the database tools show the same menu on Users and Policies. */}
-      <div className="min-w-0 px-4 pt-6 sm:px-6 lg:sticky lg:top-12 lg:h-[calc(100dvh-3rem)] lg:w-64 lg:shrink-0 lg:overflow-y-auto lg:border-r lg:bg-card lg:p-0">
-        <p className="pb-2 text-[0.8125rem] text-muted-foreground lg:flex lg:h-12 lg:items-center lg:border-b lg:px-6 lg:pb-0 lg:text-base lg:font-semibold lg:tracking-tight lg:text-foreground">
-          Authentication
-        </p>
+    <div className="auth-layout">
+      <aside className="auth-sidebar">
+        <p>Authentication</p>
         {nav}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="px-4 pt-4 sm:px-6 lg:flex lg:h-12 lg:items-center lg:border-b lg:pt-0">
-          <h1 className="text-2xl font-semibold tracking-tight lg:text-lg">
-            {shown.title}
-          </h1>
-        </div>
-        <div className="max-w-4xl px-4 pt-1.5 pb-20 sm:px-6 lg:pt-6">
-          <p className="max-w-[65ch] text-sm text-muted-foreground">
-            {shown.about}
-          </p>
-          <div className="mt-7">{body}</div>
+      </aside>
+      <div className="auth-body">
+        <div className="auth-content">
+          <header className="auth-page-title">
+            <h1>{shown.title}</h1>
+            <p>{shown.about}</p>
+          </header>
+          {body}
         </div>
       </div>
       <Dialog open={asking} onOpenChange={setAsking}>

@@ -15,8 +15,8 @@ import {
   CopyButton,
   Notice,
   Pill,
-  Section,
 } from "@/components/bits";
+import { AuthSection as Section } from "@/components/project/auth-section";
 import { useToast } from "@/components/toast";
 import { Button } from "@/components/ui/button";
 import {
@@ -156,7 +156,7 @@ export function Hooks({
     <Section
       id="hooks"
       title="Hooks"
-      about="A hook hands a moment of sign-in to your own code: a function in this project's database, or an address on the web. While a hook is on, that moment waits for its answer, and fails if it does not get one."
+      about="Run a database function or call an HTTP endpoint when an authentication event occurs. Sign-in waits for the hook to respond."
     >
       <ul className="divide-y border-t">
         {order
@@ -444,8 +444,8 @@ export function OAuthEndpoints({
       title="Addresses"
       about={
         on
-          ? "Give these to an application that signs people in through this project. Most need only the first: it lists the rest."
-          : "These answer once the OAuth server is on."
+          ? "Use these endpoints to connect OAuth clients to your project."
+          : "Enable the OAuth server to use these endpoints."
       }
     >
       <dl className="-my-3 divide-y text-sm">
@@ -647,7 +647,7 @@ export function OAuthApps({
       <Section
         id="apps"
         title="Registered applications"
-        about="Each gets a client ID, and a secret if it can keep one."
+        about="Manage client IDs and credentials for applications that use this project."
         action={
           canChange ? (
             <Button onClick={() => open({ what: "add" })}>
@@ -1256,7 +1256,7 @@ export function AuditTrail({
     <Section
       id="audit-entries"
       title="Recorded events"
-      about="Newest first. Each is a row of auth.audit_log_entries in this project's database. Where it came from is read from the sign-in service's log and kept from then on."
+      about="Recent activity from auth.audit_log_entries, with the latest event first."
       action={
         allowed && ready && entries ? (
           <ActionButton

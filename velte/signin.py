@@ -320,7 +320,12 @@ def address_problem(item):
     host = re.split(r"[/?]", rest, maxsplit=1)[0]
     if "@" in host:
         return "it carries a user name"
-    name = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    name, colon, port = host.partition(":")
+    if scheme.lower() in ("http", "https"):
+        if not name:
+            return "a web address needs a host name"
+        if colon and (not port.isdecimal() or len(port) > 5 or int(port) > 65535):
+            return "the port must be a number from 0 to 65535"
     if any(c in name for c in "*?[]"):
         labels = name.split(".")
         if (
@@ -474,6 +479,8 @@ def checked(key, value):
     value = value.strip()
     if len(value) > 300 or re.search(r"[\x00-\x1f\x7f]", value):
         raise SigninIssue(f"{name} must be one line of 300 characters at most.")
+    if key == "siteUrl" and "*" in value:
+        raise SigninIssue("The site URL cannot contain wildcards.")
     if value and kind == "address" and not ADDRESS.fullmatch(value):
         raise SigninIssue(f"{name} must be an address such as http://localhost:3000.")
     if value and kind == "address" and address_problem(value):

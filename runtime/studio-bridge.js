@@ -40,6 +40,24 @@ if (window.parent !== window) {
     velteReturn(link.href);
   }, true);
   document.addEventListener("DOMContentLoaded", function () {
+    /* Match the console badges on the three preview pages in the Users menu. */
+    var badges = document.createElement("style");
+    badges.textContent = `
+      a:is([data-velte-auth=passkeys],[data-velte-auth=oauth],[data-velte-auth=hooks]) {
+        position: relative;
+      }
+      a:is([data-velte-auth=passkeys],[data-velte-auth=oauth],[data-velte-auth=hooks])::after {
+        content: "BETA"; position: absolute; top: 50%; right: 12px; transform: translateY(-50%);
+        font: 500 10px/1.15 monospace; letter-spacing: .045em; padding: 2px 6px;
+        border-radius: 999px; color: #a15800; background: #f59e0b12; border: 1px solid #f59e0b45;
+      }
+      @media (prefers-color-scheme: dark) {
+        a:is([data-velte-auth=passkeys],[data-velte-auth=oauth],[data-velte-auth=hooks])::after {
+          color: #efb451;
+        }
+      }
+    `;
+    document.head.appendChild(badges);
     window.parent.postMessage({ type: "velte:ready" }, home);
   });
 }

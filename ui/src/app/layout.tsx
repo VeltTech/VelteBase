@@ -6,6 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import "./globals.css";
 import "./project.css";
 import "./console.css";
+import "./authentication.css";
 import "./log-details.css";
 import "./sign-in.css";
 

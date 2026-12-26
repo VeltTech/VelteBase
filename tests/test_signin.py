@@ -101,6 +101,25 @@ class Base(TestCase):
 
 
 class Values(Base):
+    def test_site_is_concrete_and_redirects_can_be_patterns(self):
+        redirects = [
+            "http://localhost:5188/account",
+            "https://*.example.test/**",
+            "com.example.app://callback",
+        ]
+        for url in ("https://*.example.test", "https://app.example.test/**"):
+            with self.subTest(url=url):
+                self.assertIn("wildcards", self.refused(siteUrl=url))
+        for url in ("https://", "https:///reset", "http://:3000", "https://example.test:abc",
+                    "https://example.test:99999", "http://localhost:"):
+            with self.subTest(url=url):
+                self.refused(siteUrl=url)
+                self.refused(redirectUrls=[url])
+        self.assertFalse(self.started)
+        values, _ = self.change(redirectUrls=redirects)
+        self.assertEqual(values["redirectUrls"], redirects)
+
+
     def test_a_new_project_reads_as_it_really_runs(self):
         values = signin.read(self.store.root, self.project)["values"]
         self.assertEqual(

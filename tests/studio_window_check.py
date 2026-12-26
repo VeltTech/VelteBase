@@ -29,6 +29,7 @@ from werkzeug.wrappers import Response
 
 from deploy import project_sites
 from tests.test_studio_gate import DOMAIN, StudioGate
+from velte import signin
 from velte.public import Public
 from velte.web import app_for
 
@@ -57,6 +58,12 @@ def proxy(db, script):
         '<!doctype html><head><script>' + script + '</script></head><body>'
         '<a href="/project/default/settings/api-keys">Project keys</a>'
         '<a href="' + home + '/">Projects</a>'
+        '<nav aria-label="Sidebar"><ul>'
+        '<li><span><span>Manage</span></span><div>'
+        '<a href="/project/default/auth/users"><span>Users</span></a></div></li>'
+        '<li><span><span>Configuration</span></span><div>'
+        '<a href="/project/default/database/policies"><span>Policies</span></a></div></li>'
+        '</ul></nav>'
         '<button id="change">Change mode</button>'
         '<script>document.querySelector("#change").onclick = () => {'
         'localStorage.setItem("supabase-sidebar-behavior", JSON.stringify("expandable"));'
@@ -227,8 +234,28 @@ def check(browser, db, home, origin):
     frame.get_by_text("Projects", exact=True).click()
     expect(page).to_have_url(home + "/")
     expect(page.get_by_role("navigation", name="Workspace")).to_have_css("width", "48px")
+    # Follow the two cross-app destinations from the Authentication menu,
+    # including the link back to URL Configuration inserted into Studio.
+    urls = project + "&view=auth&page=urls"
+    page.route("**/api/projects/*/authentication",
+               lambda route: route.fulfill(json=signin.answer({}, {})))
+    page.goto(urls)
+    auth = page.get_by_role("navigation", name="Authentication", exact=True)
+    auth.get_by_role("button", name="Users", exact=True).click()
+    studio_menu = frame.get_by_role("navigation", name="Sidebar")
+    expect(studio_menu.get_by_role("link")).to_have_count(15)
+    assert page.frames[1].url == origin + "/project/default/auth/users"
+    for key in ("passkeys", "oauth", "hooks"):
+        link = studio_menu.locator(f"[data-velte-auth={key}]")
+        assert link.evaluate('a => getComputedStyle(a, "::after").content') == '"BETA"'
+    studio_menu.get_by_role("link", name="URL Configuration", exact=True).click()
+    expect(page).to_have_url(urls)
+    expect(page.get_by_role("textbox", name="Site URL")).to_be_visible()
+    auth.get_by_role("button", name="Policies", exact=True).click()
+    expect(frame.get_by_text("Project keys")).to_be_visible()
+    assert page.frames[1].url == origin + "/project/default/database/policies"
     assert not problems, problems
-    assert [status for status, _ in documents] == [302, 200] * 3
+    assert [status for status, _ in documents] == [302, 200] * 5
     for status, headers in documents:
         policy = headers["content-security-policy"]
         assert "frame-ancestors " + home in policy, policy
