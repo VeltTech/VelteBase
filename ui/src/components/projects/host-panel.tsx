@@ -1,12 +1,6 @@
-import {
-  ArrowClockwiseIcon,
-  CpuIcon,
-  HardDrivesIcon,
-  QueueIcon,
-} from "@phosphor-icons/react";
+import { ArrowClockwiseIcon } from "@phosphor-icons/react";
 import { ActionButton, Notice, Spinner } from "@/components/bits";
 import { dockerUnavailable, type Host } from "@/lib/api";
-import { cn } from "@/lib/utils";
 
 export function HealthDelay({ host }: { host: Host }) {
   if (host.dockerStatus !== "delayed" || !host.lastConfirmed) return null;
@@ -22,111 +16,81 @@ export function HealthDelay({ host }: { host: Host }) {
   );
 }
 
+function Meter({ ratio, warning = false }: { ratio: number; warning?: boolean }) {
+  return (
+    <svg aria-hidden width="15" height="15" viewBox="0 0 18 18" fill="none" strokeWidth="2">
+      <circle cx="9" cy="9" r="7" stroke="var(--input)" />
+      <circle cx="9" cy="9" r="7" pathLength="100" transform="rotate(-90 9 9)"
+        stroke={warning ? "var(--hold)" : "var(--ok)"}
+        strokeDasharray={Math.max(0, Math.min(1, ratio)) * 100 + " 100"} />
+    </svg>
+  );
+}
+
 function HostResources({ resources }: { resources: NonNullable<Host["resources"]> }) {
   const { cpus, load, availableMiB, totalMiB } = resources;
   const low = availableMiB < totalMiB * 0.1;
   const busy = cpus != null && load > cpus * 1.5;
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-xs text-muted-foreground tabular-nums">
-      <span className="font-medium text-foreground">Host{cpus ? " · " + cpus + " CPUs" : ""}</span>
-      <span className={busy ? "text-hold" : undefined}>
-        {busy && "High load · "}1 min load {load.toFixed(2)}
-      </span>
-      <span className={low ? "text-hold" : undefined}>
-        {low && "Low memory · "}{availableMiB.toLocaleString()} MiB available of {(totalMiB / 1024).toFixed(2)} GiB
-      </span>
+  return <>
+    <div className={busy ? "text-hold" : undefined}>
+      <dt><Meter ratio={cpus ? load / cpus : 0} warning={busy} />{busy ? "High CPU load" : "CPU load"}</dt>
+      <dd><span>1 min load {load.toFixed(2)}</span>{cpus && <small> / {cpus} CPUs</small>}</dd>
     </div>
-  );
+    {totalMiB > 0 && <div className={low ? "text-hold" : undefined}>
+      <dt><Meter ratio={1 - availableMiB / totalMiB} warning={low} />{low ? "Low memory" : "Memory used"}</dt>
+      <dd title={availableMiB.toLocaleString() + " MiB available"}>
+        {((totalMiB - availableMiB) / 1024).toFixed(2)}<small> / {(totalMiB / 1024).toFixed(2)} GiB</small>
+      </dd>
+    </div>}
+  </>;
 }
 
-export function HostPanel({
-  host,
-  queued,
-  refreshing,
-  onCheck,
-}: {
-  host: Host;
-  queued: number;
-  refreshing: boolean;
-  onCheck: () => void;
+export function HostPanel({ host, queued, ready, total, summary, refreshing, onCheck }: {
+  host: Host; queued: number; ready: number; total: number; summary: string;
+  refreshing: boolean; onCheck: () => void;
 }) {
   const checking = host.dockerStatus === "checking";
   const delayed = host.dockerStatus === "delayed";
-  const items = [
-    {
-      label: "Docker engine",
-      icon: HardDrivesIcon,
-      value: checking
-        ? "Checking…"
-        : delayed
-          ? "Retrying…"
-          : host.dockerStatus === "timeout"
-            ? "Timed out"
-            : host.docker ? "Connected" : "Unavailable",
-      ok: checking || delayed ? null : host.docker,
-      busy: checking || delayed,
-    },
-    {
-      label: "Project worker",
-      icon: CpuIcon,
-      value: host.worker ? "Online" : "Offline",
-      ok: host.worker,
-    },
-    {
-      label: "Work queue",
-      icon: QueueIcon,
-      value: queued === 0 ? "Empty" : queued + " pending",
-      ok: null,
-    },
-  ];
+  const docker = checking ? "Checking…" : delayed ? "Retrying…" :
+    host.dockerStatus === "timeout" ? "Timed out" : host.docker ? "Connected" : "Unavailable";
   return (
-    <section aria-label="Local system" className="mt-6 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card px-4 py-4 shadow-xs sm:px-5">
-        <div className="grid w-full flex-1 grid-cols-1 gap-y-3 sm:grid-cols-3 sm:divide-x">
-          {items.map(({ label, value, icon: Icon, ok, busy }) => (
-            <div
-              key={label}
-              className="flex min-w-36 items-center gap-3 sm:min-w-0 sm:px-4 first:sm:pl-0 xl:px-6"
-            >
-              <span
-                className={cn(
-                  "grid size-9 shrink-0 place-items-center rounded-lg",
-                  ok === null
-                    ? "bg-muted text-muted-foreground"
-                    : ok
-                      ? "bg-ok/10 text-ok"
-                      : "bg-hold/10 text-hold",
-                )}
-              >
-                {busy ? <Spinner className="size-5" /> : <Icon className="size-5" aria-hidden />}
-              </span>
-              <div>
-                <div className="text-xs text-muted-foreground">{label}</div>
-                <div
-                  className={cn(
-                    "text-sm font-semibold",
-                    ok === false && "text-hold",
-                  )}
-                >
-                  {value}
-                </div>
-              </div>
-            </div>
-          ))}
+    <aside aria-label="Workspace health" className="picker-usage">
+      <div className="picker-usage-title">
+        <div>
+          <h2>Workspace usage</h2>
+          <p>{summary || "No projects"}</p>
         </div>
-        <ActionButton
-          size="sm"
-          variant="outline"
-          className="self-start sm:self-center"
-          busy={refreshing}
-          busyLabel="Checking…"
-          icon={<ArrowClockwiseIcon aria-hidden />}
-          onClick={onCheck}
-        >
-          Refresh
-        </ActionButton>
+        <ActionButton variant="outline" size="sm" busy={refreshing} busyLabel="Checking…"
+          icon={<ArrowClockwiseIcon aria-hidden />} onClick={onCheck}>Refresh</ActionButton>
       </div>
-      {host.resources && <HostResources resources={host.resources} />}
+      <dl>
+        <div>
+          <dt><Meter ratio={total ? ready / total : 0} />Ready projects</dt>
+          <dd>{checking ? "Checking…" : <>{ready}<small> / {total}</small></>}</dd>
+        </div>
+        <div className={dockerUnavailable(host) ? "text-hold" : undefined}>
+          <dt>{checking || delayed ? <Spinner className="size-3.5" /> :
+            <Meter ratio={1} warning={!host.docker} />}Docker engine</dt>
+          <dd>{docker}</dd>
+        </div>
+        <div className={!host.worker ? "text-hold" : undefined}>
+          <dt><Meter ratio={1} warning={!host.worker} />Project worker</dt>
+          <dd>{host.worker ? "Online" : "Offline"}</dd>
+        </div>
+        <div>
+          <dt><Meter ratio={total ? queued / total : 0} />Work queue</dt>
+          <dd>{queued ? queued + " pending" : "Empty"}</dd>
+        </div>
+        {host.resources && <HostResources resources={host.resources} />}
+      </dl>
+    </aside>
+  );
+}
+
+export function HostWarning({ host, queued }: { host: Host; queued: number }) {
+  const checking = host.dockerStatus === "checking";
+  return (
+    <>
       <HealthDelay host={host} />
       {!host.worker || dockerUnavailable(host) ? (
         <Notice
@@ -152,6 +116,6 @@ export function HostPanel({
           </div>
         </Notice>
       ) : null}
-    </section>
+    </>
   );
 }

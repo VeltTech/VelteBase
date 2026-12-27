@@ -351,22 +351,12 @@
     --rail-active: var(--muted);
     --float-shadow: 0 5px 20px #0002;
   }
-  .workspace-rail .workspace-heading {
-    overflow: hidden;
-    white-space: nowrap;
-  }
-  .workspace-rail:is(.rail-hover, .rail-compact) .workspace-heading {
-    visibility: hidden;
-  }
   /* The hover panel floats over the content. The page keeps its width. */
   .project-rail.rail-hover:is(:hover, :has(:focus-visible)) {
     width: 208px;
     margin-right: -160px;
     box-shadow: var(--float-shadow);
     padding-inline: 8px;
-  }
-  .workspace-rail.rail-hover:is(:hover, :has(:focus-visible)) .workspace-heading {
-    visibility: visible;
   }
   .project-rail:is(.rail-compact, .rail-hover:not(:hover, :has(:focus-visible))) {
     width: 48px;
@@ -1079,4 +1069,20 @@ button.db-node:hover {
     right: auto;
     left: 0;
   }
+}
+
+/* Workspace navigation uses the same rail modes and header as a project. */
+.workspace-header .top-brand { padding: 0; }
+.workspace-header .role-tag { flex: none; }
+.workspace-rail .rail-item[aria-current="page"] {
+  background: var(--rail-active);
+  color: var(--foreground);
+}
+@media (max-width: 540px) {
+  .workspace-header .role-tag, .workspace-header .crumb-separator { display: none; }
+  .workspace-rail .rail-item { padding-inline: 7px; gap: 6px; }
+}
+@media (max-width: 365px) {
+  .workspace-rail #navigation-links > div { width: 100%; justify-content: space-between; }
+  .workspace-rail .rail-item > svg:not(.activity) { display: none; }
 }

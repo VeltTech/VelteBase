@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { railMode, setRailMode, watchRail, type RailMode } from "@/lib/sidebar";
 import Link from "next/link";
@@ -26,12 +26,16 @@ import {
   PuzzlePieceIcon,
   ShieldCheckIcon,
   SignOutIcon,
-  SquaresFourIcon,
+  CubeIcon,
+  UsersIcon,
+  UsersThreeIcon,
+  MagnifyingGlassIcon,
+  QuestionIcon,
   TableIcon,
   TerminalWindowIcon,
   type Icon,
 } from "@phosphor-icons/react";
-import { ProjectHeader } from "@/components/project/project-header";
+import { Finder, ProjectHeader } from "@/components/project/project-header";
 import { Spinner, StatusBadge } from "@/components/bits";
 import { PendingIcon } from "@/components/navigation-feedback";
 import { Mark } from "@/components/mark";
@@ -209,6 +213,56 @@ function Group({ children }: { children: ReactNode }) {
 const TOOL_NAMES = new Map(STUDIO_TOOLS.map(([label, path]) => [path, label]));
 TOOL_NAMES.set(STUDIO.api, "Data API");
 
+function WorkspaceHeader() {
+  const { member, signOut } = useSession();
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    function search(event: KeyboardEvent) {
+      if (event.defaultPrevented || !(event.metaKey || event.ctrlKey) ||
+          event.key.toLowerCase() !== "k" || document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      setSearching(true);
+    }
+    document.addEventListener("keydown", search);
+    return () => document.removeEventListener("keydown", search);
+  }, []);
+
+  return (
+    <header className="project-header workspace-header">
+      <Link href="/" aria-label="Velte, all projects" className="top-brand">
+        <Mark className="size-[22px] text-xs" />
+      </Link>
+      <span aria-hidden className="crumb-separator">/</span>
+      <Link href="/" className="flex min-w-0 items-center gap-2 rounded-md">
+        <UsersThreeIcon size={16} aria-hidden className="text-muted-foreground" />
+        <span className="truncate">{member.organization}</span>
+        <span className="role-tag">{ROLES[member.role].label}</span>
+      </Link>
+      <div className="header-actions">
+        <button type="button" className="project-find" aria-label="Search workspace"
+          title="Search workspace (Ctrl K)" onClick={() => setSearching(true)}>
+          <MagnifyingGlassIcon aria-hidden size={16} /><span>Search...</span><kbd>Ctrl K</kbd>
+        </button>
+        <Link href="/guide" aria-label="Help" title="Guide" className="top-round optional">
+          <QuestionIcon aria-hidden size={17} />
+        </Link>
+        <InstallApp className="top-round" />
+        <NotificationBell className="top-round" />
+        <button type="button" className="top-round" title="Sign out" aria-label="Sign out" onClick={signOut}>
+          <SignOutIcon aria-hidden size={16} />
+        </button>
+        <Link href="/settings#account" className="top-avatar" aria-label="Your account" title={member.email}>
+          {member.email.slice(0, 2).toUpperCase()}
+        </Link>
+      </div>
+      <Dialog open={searching} onOpenChange={setSearching}>
+        <DialogContent>{searching && <Finder projectsOnly close={() => setSearching(false)} />}</DialogContent>
+      </Dialog>
+    </header>
+  );
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const here = clean(usePathname());
   const query = useSearchParams();
@@ -220,7 +274,7 @@ export function Shell({ children }: { children: ReactNode }) {
     ["keys", "app", "database", "storage", "agent"] as const
   ).find((name) => name === asked) as ConnectTab | undefined;
   const router = useRouter();
-  const { member, signOut } = useSession();
+  const { member } = useSession();
   const {
     ref,
     valid,
@@ -392,10 +446,13 @@ export function Shell({ children }: { children: ReactNode }) {
     <Group>
       <PageLink
         href="/"
-        icon={SquaresFourIcon}
+        icon={CubeIcon}
         current={here === "/" || here === "/project"}
       >
         Projects
+      </PageLink>
+      <PageLink href="/settings#people" icon={UsersIcon} current={false}>
+        Team
       </PageLink>
       <PageLink
         href="/guide"
@@ -412,12 +469,6 @@ export function Shell({ children }: { children: ReactNode }) {
         Settings
       </PageLink>
     </Group>
-  );
-
-  const slash = (
-    <span aria-hidden className="text-lg font-light text-border select-none">
-      /
-    </span>
   );
 
   return (
@@ -437,57 +488,12 @@ export function Shell({ children }: { children: ReactNode }) {
           <span className="truncate">Opening {TOOL_NAMES.get(opening) ?? "Studio"}…</span>
         </div>
       )}
-      {inProject ? (
-        <ProjectHeader />
-      ) : (
-        <header className="sticky top-0 z-40 flex h-12 shrink-0 items-center gap-2.5 border-b bg-card px-3 sm:px-4">
-          <Link
-            href="/"
-            aria-label="Velte, all projects"
-            className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring/60"
-          >
-            <Mark className="size-6 text-xs" />
-          </Link>
-          {slash}
-          <Link
-            href="/"
-            className={cn(
-              "flex min-w-0 items-center gap-2 rounded-md text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
-              inProject && "hidden sm:flex",
-            )}
-          >
-            <span className="truncate">{member.organization}</span>
-            <span className="hidden rounded-full border px-1.5 py-px font-mono text-[0.625rem] tracking-wider text-muted-foreground uppercase sm:inline">
-              {ROLES[member.role].label}
-            </span>
-          </Link>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            <span className="hidden max-w-56 truncate pr-1 text-xs text-muted-foreground lg:block">
-              {member.email}
-            </span>
-            <InstallApp className="inline-flex size-8 items-center justify-center rounded-full border border-input bg-background text-foreground hover:bg-muted md:size-7" />
-            <NotificationBell className="inline-flex size-8 items-center justify-center rounded-full border border-input bg-background text-foreground hover:bg-muted md:size-7" />
-            <Button
-              variant="outline"
-              size="sm"
-              className="md:h-7"
-              onClick={signOut}
-            >
-              <SignOutIcon aria-hidden />
-              <span
-                className={inProject ? "sr-only sm:not-sr-only" : undefined}
-              >
-                Sign out
-              </span>
-            </Button>
-          </div>
-        </header>
-      )}
+      {inProject ? <ProjectHeader /> : <WorkspaceHeader />}
 
       <div
         className={cn(
           "flex min-h-0 flex-1 flex-col md:flex-row",
-          inProject && "project-frame",
+          (inProject || here === "/") && "project-frame",
         )}
       >
         <nav
@@ -500,11 +506,6 @@ export function Shell({ children }: { children: ReactNode }) {
             mode === "hover" && "rail-hover",
           )}
         >
-          {!inProject && (
-            <span className="workspace-heading hidden px-2.5 pt-5 pb-1 font-mono text-[11px] tracking-widest text-muted-foreground uppercase md:block">
-              Workspace
-            </span>
-          )}
           {inProject && (
             <div className="flex items-center justify-between gap-2 px-1 md:hidden">
               <Button
@@ -541,7 +542,9 @@ export function Shell({ children }: { children: ReactNode }) {
         <main id="main" tabIndex={-1} className="min-w-0 flex-1 outline-none">
           <div
             className={
-              inProject && view === "overview"
+              here === "/"
+                ? "workspace-home"
+                : inProject && view === "overview"
                 ? "overview-wrap"
                 : inProject && view === "logs" && member.role !== "viewer"
                   ? "logs-wrap"

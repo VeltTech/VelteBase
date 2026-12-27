@@ -30,7 +30,7 @@ import { ProjectMenu } from "@/components/project/project-menu";
 import { usePoll } from "@/hooks/use-poll";
 import { api, projectPath, type ProjectSummary } from "@/lib/api";
 
-function Finder({
+export function Finder({
   projectsOnly,
   close,
 }: {

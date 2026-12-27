@@ -1470,10 +1470,14 @@ with tempfile.TemporaryDirectory() as folder:
                     main.get_by_role("heading", name="No projects match that search")
                 ).to_be_visible()
                 page.get_by_role("button", name="Clear search and filter").click()
-                page.get_by_role("button", name=re.compile("^Failed")).click()
+                main.get_by_role("button", name="Filter by status").click()
+                page.get_by_role("menuitemcheckbox", name=re.compile("^Failed")).click()
+                page.keyboard.press("Escape")
                 expect(main.get_by_role("link", name=re.compile("Gallery Demo"))).to_have_count(0)
                 expect(main.get_by_role("link", name=re.compile("Fleet Demo"))).to_be_visible()
-                page.get_by_role("button", name=re.compile("^All")).click()
+                main.get_by_role("button", name="Filter by status").click()
+                page.get_by_role("menuitem", name="All statuses").click()
+                expect(main.get_by_role("link", name=re.compile("Gallery Demo"))).to_be_visible()
 
                 # The guide, settings and the not-found page read well and link up.
                 nav.get_by_role("link", name="Guide", exact=True).click()
